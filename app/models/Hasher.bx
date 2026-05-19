@@ -2,7 +2,8 @@
  * Hasher
  * ------
  * Streaming SHA-1 of file content. Streams in 1 MB chunks via a Java
- * MessageDigest so multi-gigabyte videos never get loaded into memory.
+ * MessageDigest so multi-gigabyte videos never get loaded into memory —
+ * works the same for a local file or for an FTP download stream.
  *
  * @singleton
  */
@@ -22,22 +23,40 @@ class {
 	 * @return lower-case 40-char hex digest
 	 */
 	string function sha1OfFile( required string path ){
-		var digest = createObject( "java", "java.security.MessageDigest" ).getInstance( "SHA-1" );
 		var stream = createObject( "java", "java.io.FileInputStream" ).init( arguments.path );
+		try {
+			return digestStream( stream );
+		} finally {
+			stream.close();
+		}
+	}
+
+	/**
+	 * SHA-1 hex digest of an already-open Java InputStream (e.g. an FTP
+	 * download stream). The stream is read to EOF but NOT closed — the
+	 * caller owns its lifecycle (and any FTP completePendingCommand()).
+	 *
+	 * @inputStream a java.io.InputStream
+	 * @return lower-case 40-char hex digest
+	 */
+	string function sha1OfStream( required any inputStream ){
+		return digestStream( arguments.inputStream );
+	}
+
+	/**
+	 * Feed a Java InputStream through a SHA-1 digest in CHUNK-sized reads.
+	 */
+	private string function digestStream( required any stream ){
+		var digest   = createObject( "java", "java.security.MessageDigest" ).getInstance( "SHA-1" );
 		var byteType = createObject( "java", "java.lang.Byte" ).TYPE;
 		var buffer   = createObject( "java", "java.lang.reflect.Array" )
 			.newInstance( byteType, javacast( "int", variables.CHUNK ) );
 
-		try {
-			var read = stream.read( buffer );
-			while ( read != -1 ){
-				digest.update( buffer, javacast( "int", 0 ), javacast( "int", read ) );
-				read = stream.read( buffer );
-			}
-		} finally {
-			stream.close();
+		var read = arguments.stream.read( buffer );
+		while ( read != -1 ){
+			digest.update( buffer, javacast( "int", 0 ), javacast( "int", read ) );
+			read = arguments.stream.read( buffer );
 		}
-
 		return lCase( binaryEncode( digest.digest(), "hex" ) );
 	}
 

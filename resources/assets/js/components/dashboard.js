@@ -60,6 +60,34 @@ export default function dashboard () {
 			}
 		},
 
+		async rescanPhone () {
+			this.actionError = '';
+			try {
+				// The FTP password is decrypted renderer-side via Electron safeStorage,
+				// then sent (over localhost only) for this scan — never persisted.
+				let password = '';
+				const cipher = await getJSON( '/api/ftpPasswordCipher' );
+				if ( cipher.passwordEnc ) {
+					if ( !window.desktop ) {
+						throw new Error( 'Secure storage is only available in the desktop app.' );
+					}
+					password = await window.desktop.decryptSecret( cipher.passwordEnc );
+				}
+				const res = await postJSON( '/api/rescanPhone', { password } );
+				if ( !res.ok ) {
+					this.actionError = res.error || 'Could not start the phone scan.';
+					if ( res.jobId ) {
+						this.trackJob( res.jobId, () => this.loadStats() );
+					}
+					return;
+				}
+				this.job = null;
+				this.trackJob( res.jobId, () => this.loadStats() );
+			} catch ( err ) {
+				this.actionError = err.message;
+			}
+		},
+
 		/** Counts reported by a scan job (hashed / unchanged / …), or null. */
 		get jobExtra () {
 			return this.job && this.job.progress ? this.job.progress.extra || null : null;

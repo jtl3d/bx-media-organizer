@@ -1,0 +1,223 @@
+/**
+ * FtpClient
+ * ---------
+ * A thin BoxLang wrapper around Apache Commons Net's FTPClient. One instance
+ * owns one live connection, so it is a transient (NOT a singleton) — a scan
+ * creates its own.
+ *
+ * Mirrors the FTP handling in phone_pc_dedupe.py:
+ *   - UTF-8 control encoding + best-effort `OPTS UTF8 ON`
+ *   - binary transfer mode
+ *   - passive mode (phones behind NAT need it)
+ *   - connect / default / data timeouts
+ *   - MLSD with automatic LIST fallback (detected once via FEAT)
+ *   - streaming downloads (retrieveFileStream) — no temp files
+ *   - one automatic reconnect on a dropped connection
+ *   - clean teardown (logout + disconnect)
+ */
+class {
+
+	property name="ftpListing" inject="FtpListing";
+
+	function init(){
+		variables.client       = "";
+		variables.connected    = false;
+		variables.mlsdSupported = false;
+		variables.params       = {};
+		return this;
+	}
+
+	/**
+	 * Connect, log in and configure the session. Throws "FtpError" on failure.
+	 */
+	function connect(
+		required string  host,
+		required numeric port,
+		required string  user,
+		required string  password,
+		numeric timeoutSec = 60
+	){
+		variables.params = {
+			"host" : arguments.host, "port" : arguments.port, "user" : arguments.user,
+			"password" : arguments.password, "timeoutSec" : arguments.timeoutSec
+		};
+
+		var ftp     = createObject( "java", "org.apache.commons.net.ftp.FTPClient" );
+		var timeout = javacast( "int", arguments.timeoutSec * 1000 );
+
+		ftp.setControlEncoding( "UTF-8" );
+		ftp.setConnectTimeout( timeout );
+		ftp.setDefaultTimeout( timeout );
+
+		try {
+			ftp.connect( javacast( "string", arguments.host ), javacast( "int", arguments.port ) );
+		} catch ( any e ){
+			throw( type = "FtpError", message = "Cannot reach FTP server #host#:#port# — #e.message#" );
+		}
+
+		var reply = ftp.getReplyCode();
+		if ( !createObject( "java", "org.apache.commons.net.ftp.FTPReply" ).isPositiveCompletion( javacast( "int", reply ) ) ){
+			ftp.disconnect();
+			throw( type = "FtpError", message = "FTP server refused the connection (reply #reply#)." );
+		}
+
+		if ( !ftp.login( javacast( "string", arguments.user ), javacast( "string", arguments.password ) ) ){
+			ftp.disconnect();
+			throw( type = "FtpError", message = "FTP login failed for user '#arguments.user#'." );
+		}
+
+		// Binary mode (FTP.BINARY_FILE_TYPE = 2), passive mode, data timeout.
+		ftp.setFileType( javacast( "int", 2 ) );
+		ftp.enterLocalPassiveMode();
+		try {
+			ftp.setDataTimeout( createObject( "java", "java.time.Duration" ).ofMillis( javacast( "long", arguments.timeoutSec * 1000 ) ) );
+		} catch ( any e ){
+			// Older/newer Commons Net signature mismatch — non-fatal.
+		}
+
+		// Best-effort UTF-8 negotiation (some servers ignore it; hashing is path-independent).
+		try { ftp.sendCommand( "OPTS", "UTF8 ON" ); } catch ( any e ){}
+
+		variables.client        = ftp;
+		variables.connected     = true;
+		variables.mlsdSupported = detectMlsd( ftp );
+		return this;
+	}
+
+	boolean function isConnected(){
+		return variables.connected && isObject( variables.client ) && variables.client.isConnected();
+	}
+
+	/** True if the server advertised MLSD support via FEAT. */
+	boolean function usesMlsd(){
+		return variables.mlsdSupported;
+	}
+
+	/**
+	 * List one remote directory. Returns an array of
+	 * { name, type ("dir"|"file"), size }. "." / ".." and non-file/dir
+	 * entries are filtered out. Raw lines are parsed with our own
+	 * FtpListing parsers, falling back to Commons Net's parse.
+	 */
+	array function listDir( required string path ){
+		var ftpFiles = variables.mlsdSupported
+			? variables.client.mlistDir( javacast( "string", arguments.path ) )
+			: variables.client.listFiles( javacast( "string", arguments.path ) );
+
+		var entries = [];
+		if ( isNull( ftpFiles ) ){
+			return entries;
+		}
+
+		for ( var f in ftpFiles ){
+			if ( isNull( f ) ){
+				continue;
+			}
+			var cnName = f.getName();
+			if ( isNull( cnName ) || cnName == "" || cnName == "." || cnName == ".." ){
+				continue;
+			}
+
+			// Prefer our own parser on the raw listing line; fall back to
+			// Commons Net's parsed fields when no raw line is available.
+			var name = cnName;
+			var type = f.isDirectory() ? "dir" : ( f.isFile() ? "file" : "other" );
+			var size = f.getSize();
+
+			var raw = f.getRawListing();
+			if ( !isNull( raw ) && len( raw ) ){
+				var parsed = variables.mlsdSupported
+					? ftpListing.parseMlsdLine( raw )
+					: ftpListing.parseListLine( raw );
+				if ( parsed.ok ){
+					name = parsed.name;
+					type = parsed.type;
+					size = parsed.size;
+				}
+			}
+
+			// Modified time — used later to date transferred files.
+			var mtime = "";
+			try {
+				var ts = f.getTimestamp();
+				if ( !isNull( ts ) ){
+					mtime = dateTimeFormat( ts.getTime(), "yyyy-MM-dd'T'HH:mm:ss" );
+				}
+			} catch ( any e ){}
+
+			if ( ( type == "dir" || type == "file" ) && name != "." && name != ".." ){
+				entries.append( { "name" : name, "type" : type, "size" : size, "mtime" : mtime } );
+			}
+		}
+		return entries;
+	}
+
+	/**
+	 * Open a streaming download of a remote file. Returns a Java InputStream;
+	 * the caller MUST read it to EOF and then call finishStream().
+	 */
+	function openStream( required string path ){
+		var stream = variables.client.retrieveFileStream( javacast( "string", arguments.path ) );
+		if ( isNull( stream ) ){
+			throw( type = "FtpError",
+				message = "Could not open #arguments.path# (reply #variables.client.getReplyCode()#)." );
+		}
+		return stream;
+	}
+
+	/** Close a download stream and finalise the FTP transfer. */
+	boolean function finishStream( required any stream ){
+		try { arguments.stream.close(); } catch ( any e ){}
+		return variables.client.completePendingCommand();
+	}
+
+	/** Download a remote file straight to a local path (used by transfers). */
+	boolean function downloadTo( required string remotePath, required string localPath ){
+		var out = createObject( "java", "java.io.FileOutputStream" ).init( javacast( "string", arguments.localPath ) );
+		try {
+			return variables.client.retrieveFile( javacast( "string", arguments.remotePath ), out );
+		} finally {
+			try { out.close(); } catch ( any e ){}
+		}
+	}
+
+	/** Delete a remote file (used by the phone-delete feature). */
+	boolean function deleteFile( required string path ){
+		return variables.client.deleteFile( javacast( "string", arguments.path ) );
+	}
+
+	/** Logout and disconnect, swallowing any errors. */
+	void function disconnect(){
+		if ( isObject( variables.client ) ){
+			try { variables.client.logout(); } catch ( any e ){}
+			try { variables.client.disconnect(); } catch ( any e ){}
+		}
+		variables.connected = false;
+	}
+
+	/** Tear the connection down and reconnect once, reusing the stored params. */
+	function reconnect(){
+		disconnect();
+		sleep( 2000 );
+		return connect(
+			variables.params.host, variables.params.port, variables.params.user,
+			variables.params.password, variables.params.timeoutSec
+		);
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Internals
+	 * ------------------------------------------------------------------
+	 */
+
+	/** Detect MLSD support via the FEAT command (best-effort; defaults to LIST). */
+	private boolean function detectMlsd( required any ftp ){
+		try {
+			return arguments.ftp.hasFeature( "MLSD" );
+		} catch ( any e ){
+			return false;
+		}
+	}
+
+}

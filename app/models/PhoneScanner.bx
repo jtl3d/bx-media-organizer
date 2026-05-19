@@ -1,0 +1,324 @@
+/**
+ * PhoneScanner
+ * ------------
+ * Walks the phone over FTP and works out which phone files are already on the
+ * PC. Ported from ftp_walk() + hash_phone_file() + the main loop of
+ * phone_pc_dedupe.py.
+ *
+ * Algorithm:
+ *   1. Build a size index from pc_files: size -> [ {path, sha1}, … ].
+ *   2. Walk every configured FTP root, collecting media files (path, size).
+ *   3. For each phone file:
+ *        - no PC file of the same size  -> "unique"   (never downloaded)
+ *        - size collides:
+ *            - bigger than the max-file-size limit -> "skipped"
+ *            - otherwise SHA1 it (streamed over FTP, cached across runs):
+ *                - hash matches a PC file -> "duplicate"
+ *                - same size, different content -> "collision"
+ *   4. Persist every file + its verdict to phone_files (which doubles as the
+ *      cross-run hash cache).
+ *
+ * Runs inside a JobManager background thread; reports live progress and
+ * honours cooperative cancellation. A dropped FTP connection is retried once.
+ *
+ * @singleton
+ */
+class {
+
+	property name="database"        inject="Database";
+	property name="settingsService" inject="SettingsService";
+	property name="jobManager"      inject="JobManager";
+	property name="mediaExtensions" inject="MediaExtensions";
+	property name="hasher"          inject="Hasher";
+	property name="wirebox"         inject="wirebox";
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * Walk the phone and classify every media file. Invoked as a JobManager
+	 * work closure.
+	 *
+	 * @jobId    the owning job's id
+	 * @password the plaintext FTP password (decrypted renderer-side, never stored)
+	 */
+	void function run( required string jobId, required string password ){
+		var jm     = variables.jobManager;
+		var config = settingsService.load();
+		var roots  = config.phoneRoots ?: [];
+		var maxBytes = ( config.maxFileMB ?: 0 ) > 0 ? ( config.maxFileMB * 1048576 ) : 0;
+
+		if ( !roots.len() ){
+			jm.appendLog( arguments.jobId, "No phone folders are configured. Add some on the Settings page." );
+			jm.progress( arguments.jobId, { "message" : "Nothing to scan — no phone folders configured." } );
+			return;
+		}
+		if ( !len( trim( config.ftp.host ?: "" ) ) ){
+			jm.appendLog( arguments.jobId, "No FTP host configured. Set it on the Settings page." );
+			jm.progress( arguments.jobId, { "message" : "Nothing to scan — FTP host not configured." } );
+			return;
+		}
+
+		// --- Connect -------------------------------------------------------
+		var ftp = wirebox.getInstance( "FtpClient" );
+		jm.appendLog( arguments.jobId, "Connecting to #config.ftp.host#:#config.ftp.port# as #config.ftp.user#…" );
+		ftp.connect( config.ftp.host, config.ftp.port, config.ftp.user, arguments.password );
+		jm.appendLog( arguments.jobId, "Connected. Directory listing mode: " & ( ftp.usesMlsd() ? "MLSD" : "LIST" ) );
+
+		try {
+			scanWithConnection( arguments.jobId, ftp, roots, maxBytes );
+		} finally {
+			ftp.disconnect();
+			jm.appendLog( arguments.jobId, "FTP connection closed." );
+		}
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Internals
+	 * ------------------------------------------------------------------
+	 */
+
+	private void function scanWithConnection(
+		required string jobId, required any ftp, required array roots, required numeric maxBytes
+	){
+		var jm = variables.jobManager;
+
+		// --- Phase A: walk every root, collecting media files --------------
+		jm.progress( arguments.jobId, { "message" : "Walking phone folders…", "total" : 0 } );
+		var phoneFiles = [];
+		var dirCount   = 0;
+
+		for ( var root in arguments.roots ){
+			if ( jm.isCancelled( arguments.jobId ) ){
+				break;
+			}
+			jm.appendLog( arguments.jobId, "Walking #root#" );
+			var queue = [ root ];
+			while ( queue.len() ){
+				if ( jm.isCancelled( arguments.jobId ) ){
+					break;
+				}
+				var dir = queue.last();
+				queue.deleteAt( queue.len() );
+				dirCount++;
+
+				var entries = listDirWithRetry( arguments.jobId, arguments.ftp, dir );
+				for ( var entry in entries ){
+					var fullPath = reReplace( dir, "/+$", "" ) & "/" & entry.name;
+					if ( entry.type == "dir" ){
+						queue.append( fullPath );
+					} else if ( mediaExtensions.isMedia( entry.name ) ){
+						phoneFiles.append( {
+							"path"  : fullPath,
+							"size"  : entry.size,
+							"mtime" : entry.mtime ?: "",
+							"root"  : root
+						} );
+					}
+				}
+
+				if ( dirCount % 10 == 0 ){
+					jm.progress( arguments.jobId, {
+						"message" : "Walking… #dirCount# folders, #phoneFiles.len()# media files"
+					} );
+				}
+			}
+		}
+
+		var total = phoneFiles.len();
+		jm.appendLog( arguments.jobId, "Walk complete: #dirCount# folder(s), #total# media file(s)." );
+		jm.progress( arguments.jobId, { "current" : 0, "total" : total,
+			"message" : "Found #total# media files — classifying…" } );
+
+		// --- Phase B: classify against the PC index ------------------------
+		var sizeIndex  = buildSizeIndex();
+		var phoneCache = buildPhoneCache();
+		var seen       = {};
+		var counts     = { "duplicate" : 0, "unique" : 0, "collision" : 0,
+			"skipped" : 0, "error" : 0, "hashed" : 0, "cached" : 0 };
+		var started = getTickCount();
+
+		for ( var i = 1; i <= total; i++ ){
+			if ( jm.isCancelled( arguments.jobId ) ){
+				jm.appendLog( arguments.jobId, "Cancelled after #i - 1# of #total# files." );
+				break;
+			}
+
+			var pf  = phoneFiles[ i ];
+			seen[ pf.path ] = true;
+			var sizeKey    = toString( pf.size );
+			var candidates = sizeIndex.keyExists( sizeKey ) ? sizeIndex[ sizeKey ] : [];
+			var status = "unique";
+			var sha1   = "";
+
+			if ( candidates.len() ){
+				if ( arguments.maxBytes > 0 && pf.size > arguments.maxBytes ){
+					status = "skipped";
+					counts.skipped++;
+				} else {
+					// Cache hit? (same path, same size, already hashed)
+					if ( phoneCache.keyExists( pf.path ) && phoneCache[ pf.path ].size == pf.size
+						&& len( phoneCache[ pf.path ].sha1 ) ){
+						sha1 = phoneCache[ pf.path ].sha1;
+						counts.cached++;
+					} else {
+						var hashResult = hashWithRetry( arguments.jobId, arguments.ftp, pf.path );
+						if ( hashResult.ok ){
+							sha1 = hashResult.sha1;
+							counts.hashed++;
+						} else {
+							counts.error++;
+						}
+					}
+
+					if ( !len( sha1 ) ){
+						status = "error";
+					} else if ( sha1MatchesCandidate( sha1, candidates ) ){
+						status = "duplicate";
+						counts.duplicate++;
+					} else {
+						status = "collision";
+						counts.collision++;
+					}
+				}
+			} else {
+				counts.unique++;
+			}
+
+			upsertPhoneFile( pf, sha1, status );
+
+			if ( i % 10 == 0 || i == total ){
+				jm.progress( arguments.jobId, {
+					"current" : i, "total" : total,
+					"message" : "#i# / #total# files classified",
+					"extra"   : duplicate( counts )
+				} );
+			}
+		}
+
+		// --- Prune phone files no longer present (full runs only) ----------
+		var removed = 0;
+		if ( !jm.isCancelled( arguments.jobId ) ){
+			var oldRows = database.run( "SELECT path FROM phone_files" );
+			for ( var r in oldRows ){
+				if ( !seen.keyExists( r.path ) ){
+					database.run( "DELETE FROM phone_files WHERE path = ?", [ r.path ] );
+					removed++;
+				}
+			}
+		}
+
+		// --- Finalise ------------------------------------------------------
+		database.setMeta( "lastPhoneWalk", database.nowIso() );
+		var elapsed = ( getTickCount() - started ) / 1000;
+		jm.appendLog( arguments.jobId,
+			"Done in #numberFormat( elapsed, "0.0" )#s — duplicates=#counts.duplicate# "
+			& "unique=#counts.unique# collisions=#counts.collision# skipped=#counts.skipped# "
+			& "errors=#counts.error# (#counts.hashed# hashed, #counts.cached# cached)" );
+		jm.progress( arguments.jobId, {
+			"current" : total, "total" : total,
+			"message" : "#counts.duplicate# duplicates, #counts.unique# unique to phone",
+			"extra"   : duplicate( counts )
+		} );
+	}
+
+	/** size (as string key) -> array of { path, sha1 } from the PC index. */
+	private struct function buildSizeIndex(){
+		var index = {};
+		var rows = database.run( "SELECT path, size, sha1 FROM pc_files" );
+		for ( var r in rows ){
+			var key = toString( r.size );
+			if ( !index.keyExists( key ) ){
+				index[ key ] = [];
+			}
+			index[ key ].append( { "path" : r.path, "sha1" : r.sha1 } );
+		}
+		return index;
+	}
+
+	/** phone path -> { size, sha1 } for files already hashed on a previous run. */
+	private struct function buildPhoneCache(){
+		var cache = {};
+		var rows = database.run(
+			"SELECT path, size, sha1 FROM phone_files WHERE sha1 IS NOT NULL AND sha1 <> ''" );
+		for ( var r in rows ){
+			cache[ r.path ] = { "size" : r.size, "sha1" : r.sha1 };
+		}
+		return cache;
+	}
+
+	private boolean function sha1MatchesCandidate( required string sha1, required array candidates ){
+		for ( var c in arguments.candidates ){
+			if ( c.sha1 == arguments.sha1 ){
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void function upsertPhoneFile( required struct pf, required string sha1, required string status ){
+		var nowIso = database.nowIso();
+		database.run(
+			"INSERT OR REPLACE INTO phone_files
+			 ( path, size, mtime, sha1, root, match_status, seen_at, hashed_at )
+			 VALUES ( ?, ?, ?, ?, ?, ?, ?, ? )",
+			[
+				arguments.pf.path, arguments.pf.size, arguments.pf.mtime,
+				arguments.sha1, arguments.pf.root, arguments.status, nowIso,
+				len( arguments.sha1 ) ? nowIso : ""
+			]
+		);
+	}
+
+	/** List a directory, reconnecting once if the connection drops. */
+	private array function listDirWithRetry( required string jobId, required any ftp, required string dir ){
+		try {
+			return arguments.ftp.listDir( arguments.dir );
+		} catch ( any e ){
+			jobManager.appendLog( arguments.jobId,
+				"Listing failed for #arguments.dir# (#e.message#) — reconnecting…" );
+			arguments.ftp.reconnect();
+			try {
+				return arguments.ftp.listDir( arguments.dir );
+			} catch ( any e2 ){
+				jobManager.appendLog( arguments.jobId, "Still cannot list #arguments.dir#: #e2.message#" );
+				return [];
+			}
+		}
+	}
+
+	/**
+	 * Stream-hash one phone file. On an FTP error: reconnect once and retry.
+	 * If reconnect itself fails the error is surfaced (the scan aborts);
+	 * a post-reconnect failure is reported per-file and the batch continues.
+	 */
+	private struct function hashWithRetry( required string jobId, required any ftp, required string path ){
+		try {
+			return { "ok" : true, "sha1" : hashPhoneFile( arguments.ftp, arguments.path ) };
+		} catch ( any e1 ){
+			jobManager.appendLog( arguments.jobId,
+				"FTP error on #arguments.path# (#e1.message#) — reconnecting once…" );
+			arguments.ftp.reconnect();  // throws -> scan aborts with a surfaced error
+			try {
+				return { "ok" : true, "sha1" : hashPhoneFile( arguments.ftp, arguments.path ) };
+			} catch ( any e2 ){
+				jobManager.appendLog( arguments.jobId,
+					"Still failing after reconnect on #arguments.path#: #e2.message#" );
+				return { "ok" : false, "sha1" : "" };
+			}
+		}
+	}
+
+	/** Stream a phone file over FTP and return its SHA1 — never touches disk. */
+	private string function hashPhoneFile( required any ftp, required string path ){
+		var stream = arguments.ftp.openStream( arguments.path );
+		try {
+			return hasher.sha1OfStream( stream );
+		} finally {
+			arguments.ftp.finishStream( stream );
+		}
+	}
+
+}

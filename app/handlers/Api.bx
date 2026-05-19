@@ -13,6 +13,7 @@ class extends="coldbox.system.EventHandler" {
 	property name="settingsService" inject="SettingsService";
 	property name="jobManager"      inject="JobManager";
 	property name="pcIndexer"       inject="PcIndexer";
+	property name="phoneScanner"    inject="PhoneScanner";
 
 	/**
 	 * Health / diagnostics endpoint. Confirms the BoxLang app, the data
@@ -104,6 +105,30 @@ class extends="coldbox.system.EventHandler" {
 		}
 		var indexer = pcIndexer;
 		var jobId = jobManager.run( "pcScan", "Rescan PC", ( jobId ) => indexer.run( jobId ) );
+		return { "ok" : true, "jobId" : jobId };
+	}
+
+	/**
+	 * GET — the safeStorage-encrypted FTP password cipher, so the renderer
+	 * can decrypt it (via Electron) just before a phone scan.
+	 */
+	function ftpPasswordCipher( event, rc, prc ){
+		return { "passwordEnc" : settingsService.getPasswordEnc() };
+	}
+
+	/**
+	 * POST — start a phone rescan (FTP walk + size-collision hashing).
+	 * Body: { "password": "<plaintext>" } — decrypted renderer-side, used
+	 * only in memory for this scan, never persisted by BoxLang.
+	 */
+	function rescanPhone( event, rc, prc ){
+		var running = jobManager.runningJobId( "phoneScan" );
+		if ( len( running ) ){
+			return { "ok" : false, "error" : "A phone scan is already running.", "jobId" : running };
+		}
+		var scanner = phoneScanner;
+		var pw = rc.password ?: "";
+		var jobId = jobManager.run( "phoneScan", "Rescan Phone", ( jobId ) => scanner.run( jobId, pw ) );
 		return { "ok" : true, "jobId" : jobId };
 	}
 

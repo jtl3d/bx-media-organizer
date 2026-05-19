@@ -1,0 +1,85 @@
+/**
+ * FtpListing
+ * ----------
+ * Pure parsers for raw FTP directory-listing lines — ported directly from
+ * _parse_mlsd_line() / _parse_list_line() in phone_pc_dedupe.py.
+ *
+ * Two formats are handled because phone FTP servers vary:
+ *   - MLSD: "fact1=v1;fact2=v2;…; filename"  (RFC 3659, structured)
+ *   - LIST: Unix `ls -l` style                (the universal fallback)
+ *
+ * These functions are deliberately dependency-free and side-effect-free so
+ * they are straightforward to unit-test (see Phase 5 TestBox specs).
+ *
+ * @singleton
+ */
+class {
+
+	/**
+	 * Unix `ls -l` LIST line matcher — ported from the Python `_LIST_RE`:
+	 *   ^([-d])\S+   \s+ \d+ \s+ \S+ \s+ \S+ \s+ (\d+) \s+ \S+ \s+ \S+ \s+ \S+ \s+ (.+)$
+	 * Group 1 = entry kind (- file / d dir), 2 = size, 3 = name.
+	 */
+	variables.LIST_RE = "^([-d])\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\S+\s+(.+)$";
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * Parse one MLSD line: "fact1=v1;fact2=v2;…; filename".
+	 *
+	 * @return { ok, name, type, size, facts } — ok=false if the line has no
+	 *         space separating facts from the filename.
+	 */
+	struct function parseMlsdLine( required string line ){
+		var sp = find( " ", arguments.line );
+		if ( sp == 0 ){
+			return { "ok" : false };
+		}
+
+		var factsStr = left( arguments.line, sp - 1 );
+		var name     = mid( arguments.line, sp + 1 );
+		var facts    = {};
+
+		for ( var part in listToArray( factsStr, ";" ) ){
+			var eq = find( "=", part );
+			if ( eq > 0 ){
+				facts[ lCase( left( part, eq - 1 ) ) ] = mid( part, eq + 1 );
+			}
+		}
+
+		var rawSize = facts.keyExists( "size" ) ? facts.size : "";
+		return {
+			"ok"    : true,
+			"name"  : name,
+			"type"  : facts.keyExists( "type" ) ? lCase( facts.type ) : "",
+			"size"  : isNumeric( rawSize ) ? val( rawSize ) : 0,
+			"facts" : facts
+		};
+	}
+
+	/**
+	 * Parse one Unix-style `ls -l` LIST line.
+	 *
+	 * @return { ok, name, type, size } — ok=false if the line does not match
+	 *         the expected `ls -l` shape (blank lines, "total N", etc.).
+	 */
+	struct function parseListLine( required string line ){
+		var m = reFind( variables.LIST_RE, arguments.line, 1, true );
+		if ( !arrayLen( m.match ) || m.pos[ 1 ] == 0 ){
+			return { "ok" : false };
+		}
+
+		// m.match[1] = whole match, [2] = kind, [3] = size, [4] = name
+		var kind = m.match[ 2 ];
+		var size = m.match[ 3 ];
+		return {
+			"ok"   : true,
+			"name" : m.match[ 4 ],
+			"type" : kind == "d" ? "dir" : "file",
+			"size" : isNumeric( size ) ? val( size ) : 0
+		};
+	}
+
+}
