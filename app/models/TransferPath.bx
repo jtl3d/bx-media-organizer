@@ -1,0 +1,82 @@
+/**
+ * TransferPath
+ * ------------
+ * Works out where a transferred phone file should land on the PC:
+ * `<transferDest>/YYYY/MM/<filename>`, where the date is the photo's EXIF
+ * capture date, falling back to the file's FTP modified time.
+ *
+ * The date logic and path construction are pure and unit-tested (Phase 5);
+ * only destinationPath() touches the filesystem (collision checks).
+ *
+ * @singleton
+ */
+class {
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * Parse an EXIF datetime string ("YYYY:MM:DD HH:MM:SS") into a date.
+	 * Returns "" when the string is missing or unparseable.
+	 */
+	function parseExifDate( required string exifDate ){
+		var m = reFind( "(\d{4}):(\d{1,2}):(\d{1,2})", trim( arguments.exifDate ), 1, true );
+		if ( !arrayLen( m.match ) || m.pos[ 1 ] == 0 ){
+			return "";
+		}
+		try {
+			return createDate( int( m.match[ 2 ] ), int( m.match[ 3 ] ), int( m.match[ 4 ] ) );
+		} catch ( any e ){
+			return "";
+		}
+	}
+
+	/**
+	 * Choose the best available date for a file: EXIF capture date first,
+	 * then the FTP modified time. Returns "" if neither is usable.
+	 *
+	 * @exif     struct of EXIF tags (may be empty)
+	 * @ftpMtime ISO timestamp string from the FTP listing (may be empty)
+	 */
+	function chooseDate( struct exif = {}, string ftpMtime = "" ){
+		for ( var tag in [ "DateTimeOriginal", "DateTimeDigitized", "DateTime" ] ){
+			if ( arguments.exif.keyExists( tag ) && isSimpleValue( arguments.exif[ tag ] ) ){
+				var parsed = parseExifDate( arguments.exif[ tag ] );
+				if ( isDate( parsed ) ){
+					return parsed;
+				}
+			}
+		}
+		if ( len( trim( arguments.ftpMtime ) ) && isDate( arguments.ftpMtime ) ){
+			return parseDateTime( arguments.ftpMtime );
+		}
+		return "";
+	}
+
+	/** "YYYY/MM" sub-path for a date. */
+	string function monthFolderName( required date when ){
+		return dateTimeFormat( arguments.when, "yyyy/MM" );
+	}
+
+	/**
+	 * Full destination path under <transferDest>/YYYY/MM/, appending " (n)"
+	 * to the file name if something is already there.
+	 */
+	string function destinationPath( required string transferDest, required string fileName, required date when ){
+		var dir  = reReplace( arguments.transferDest, "[\\/]+$", "" ) & "/" & monthFolderName( arguments.when );
+		var ext  = find( ".", arguments.fileName ) ? listLast( arguments.fileName, "." ) : "";
+		var stem = len( ext )
+			? left( arguments.fileName, len( arguments.fileName ) - len( ext ) - 1 )
+			: arguments.fileName;
+
+		var candidate = dir & "/" & arguments.fileName;
+		var n = 1;
+		while ( fileExists( candidate ) ){
+			n++;
+			candidate = dir & "/" & stem & " (" & n & ")" & ( len( ext ) ? "." & ext : "" );
+		}
+		return candidate;
+	}
+
+}

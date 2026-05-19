@@ -13,12 +13,16 @@ import ModalStore from "./stores/modal-store.js";
 // Import Alpine page components
 import dashboard from "./components/dashboard.js";
 import settings from "./components/settings.js";
+import duplicates from "./components/duplicates.js";
+import transfer from "./components/transfer.js";
 
 // Initialize Alpine.js stores & components
 document.addEventListener( "alpine:init", () => {
     Alpine.store( "modal", ModalStore );
     Alpine.data( "dashboard", dashboard );
     Alpine.data( "settings", settings );
+    Alpine.data( "duplicates", duplicates );
+    Alpine.data( "transfer", transfer );
 } );
 
 // Start Alpine.js

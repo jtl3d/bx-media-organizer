@@ -1,0 +1,115 @@
+/**
+ * Library
+ * -------
+ * Read/query service over the scanned media: the confirmed duplicates, the
+ * transfer candidates ("unique to phone"), and the "keep on phone" ignore
+ * list. Pure data access — the destructive work lives in the job services.
+ *
+ * @singleton
+ */
+class {
+
+	property name="database" inject="Database";
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * Confirmed phone-vs-PC duplicates: phone files whose SHA1 matches at
+	 * least one PC file, excluding anything on the ignore list. Each row
+	 * carries the matched PC path(s).
+	 */
+	array function duplicates(){
+		var q = database.run( "
+			SELECT pf.path AS phonePath, pf.size AS size, pf.sha1 AS sha1,
+			       pf.root AS root, pf.seen_at AS seenAt,
+			       ( SELECT group_concat( pc.path, '|' )
+			         FROM pc_files pc WHERE pc.sha1 = pf.sha1 ) AS pcPaths
+			FROM phone_files pf
+			WHERE pf.match_status = 'duplicate'
+			  AND pf.path NOT IN ( SELECT phone_path FROM ignore_list )
+			ORDER BY pf.path
+		" );
+		return rowsToFiles( q, true );
+	}
+
+	/** Phone files with no PC match — candidates to copy to the PC. */
+	array function transferCandidates(){
+		var q = database.run( "
+			SELECT path AS phonePath, size AS size, mtime AS mtime,
+			       root AS root, seen_at AS seenAt
+			FROM phone_files
+			WHERE match_status = 'unique'
+			ORDER BY path
+		" );
+		return rowsToFiles( q, false );
+	}
+
+	/** The "keep on phone" ignore list. */
+	array function ignoreList(){
+		var q = database.run( "SELECT phone_path, sha1, size, reason, added_at FROM ignore_list ORDER BY phone_path" );
+		return database.toArray( q );
+	}
+
+	/** Add phone files to the ignore list so they drop out of the duplicates view. */
+	void function addToIgnore( required array phonePaths ){
+		for ( var p in arguments.phonePaths ){
+			var row  = database.run( "SELECT size, sha1 FROM phone_files WHERE path = ?", [ p ] );
+			var size = row.recordCount ? row.size[ 1 ] : 0;
+			var sha1 = row.recordCount ? ( row.sha1[ 1 ] ?: "" ) : "";
+			database.run(
+				"INSERT OR REPLACE INTO ignore_list ( phone_path, sha1, size, reason, added_at )
+				 VALUES ( ?, ?, ?, ?, ? )",
+				[ p, sha1, size, "keep-on-phone", database.nowIso() ]
+			);
+		}
+	}
+
+	/** Remove phone files from the ignore list. */
+	void function removeFromIgnore( required array phonePaths ){
+		for ( var p in arguments.phonePaths ){
+			database.run( "DELETE FROM ignore_list WHERE phone_path = ?", [ p ] );
+		}
+	}
+
+	/** Recent transfer history, newest first. */
+	array function transferHistory( numeric limit = 200 ){
+		var q = database.run(
+			"SELECT phone_path, pc_dest_path, size, status, error, transferred_at
+			 FROM transfer_history ORDER BY id DESC LIMIT ?",
+			[ arguments.limit ]
+		);
+		return database.toArray( q );
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Internals
+	 * ------------------------------------------------------------------
+	 */
+
+	/** Turn a phone_files query into JSON-friendly file structs. */
+	private array function rowsToFiles( required query q, required boolean withPcPaths ){
+		var out = [];
+		for ( var r in arguments.q ){
+			var file = {
+				"phonePath" : r.phonePath,
+				"fileName"  : listLast( r.phonePath, "/" ),
+				"folder"    : reReplace( r.phonePath, "/[^/]*$", "" ),
+				"size"      : r.size,
+				"root"      : r.root ?: "",
+				"seenAt"    : r.seenAt ?: ""
+			};
+			if ( arguments.withPcPaths ){
+				var pc = r.pcPaths ?: "";
+				file[ "pcPaths" ] = len( pc ) ? listToArray( pc, "|" ) : [];
+			} else {
+				file[ "mtime" ] = r.mtime ?: "";
+			}
+			out.append( file );
+		}
+		return out;
+	}
+
+}

@@ -1,10 +1,126 @@
-<bx:output>
-<div class="container-lg py-4">
-	<h1 class="h3 mb-1">Transfer</h1>
-	<p class="text-muted">Phone files with no match on your PC — candidates to copy over.</p>
-	<div class="alert alert-secondary mt-3">
-		This view is built in <strong>Phase 4</strong>. Run a phone scan first (Phase 3) to
-		populate transfer candidates.
+<div class="container-lg py-4" x-data="transfer">
+
+	<div class="d-flex justify-content-between align-items-center mb-1">
+		<h1 class="h3 mb-0">Transfer</h1>
+		<button class="btn btn-outline-secondary btn-sm" type="button" @click="load()">Refresh</button>
 	</div>
+	<p class="text-muted">Phone files with no match on your PC. Transferred files are filed into
+		<code>YYYY/MM</code> folders by capture date and never deleted from the phone.</p>
+
+	<div class="alert alert-danger" x-show="error" x-text="error" x-cloak></div>
+
+	<div x-show="loading" class="text-muted py-5 text-center" x-cloak>Loading…</div>
+
+	<div x-show="!loading" x-cloak>
+
+		<div x-show="files.length === 0" class="alert alert-secondary">
+			Nothing to transfer. Run a phone scan from the Dashboard.
+		</div>
+
+		<div x-show="files.length > 0">
+			<!-- Toolbar -->
+			<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+				<select class="form-select form-select-sm" style="width:auto" x-model="filterFolder">
+					<option value="">All folders</option>
+					<template x-for="f in folders" :key="f">
+						<option :value="f" x-text="f"></option>
+					</template>
+				</select>
+				<div class="input-group input-group-sm" style="width:auto">
+					<span class="input-group-text">Size &ge;</span>
+					<input type="number" class="form-control" style="width:5rem" x-model.number="filterMinMB" min="0">
+					<span class="input-group-text">MB</span>
+				</div>
+				<span class="text-muted small" x-show="filterFolder &amp;&amp; selectedCount === 0">
+					<button class="btn btn-link btn-sm p-0" type="button"
+						@click="selectFolder(filterFolder)">Select all in this folder</button>
+				</span>
+
+				<div class="ms-auto d-flex gap-2 align-items-center">
+					<span class="small text-muted" x-show="selectedCount > 0" x-cloak>
+						<span x-text="selectedCount"></span> selected
+						(<span x-text="fmtSize(selectedSize)"></span>)
+					</span>
+					<button class="btn btn-primary btn-sm" type="button"
+						:disabled="selectedCount === 0 || jobRunning"
+						@click="transferSelected()">Transfer to PC</button>
+				</div>
+			</div>
+
+			<!-- Table -->
+			<div class="table-responsive">
+				<table class="table table-sm table-hover align-middle">
+					<thead>
+						<tr>
+							<th style="width:2.5rem">
+								<input type="checkbox" class="form-check-input"
+									:checked="allVisibleSelected" @change="toggleAllVisible()">
+							</th>
+							<th role="button" @click="sortBy('fileName')">
+								File <span x-text="sortIcon('fileName')"></span></th>
+							<th role="button" @click="sortBy('size')" class="text-end">
+								Size <span x-text="sortIcon('size')"></span></th>
+							<th role="button" @click="sortBy('folder')">
+								Phone folder <span x-text="sortIcon('folder')"></span></th>
+							<th role="button" @click="sortBy('mtime')">
+								Modified <span x-text="sortIcon('mtime')"></span></th>
+						</tr>
+					</thead>
+					<tbody>
+						<template x-for="file in visible" :key="file.phonePath">
+							<tr :class="{ 'table-active': isSelected(file.phonePath) }">
+								<td>
+									<input type="checkbox" class="form-check-input"
+										:checked="isSelected(file.phonePath)"
+										@change="toggle(file.phonePath)">
+								</td>
+								<td><span x-text="file.fileName" class="fw-medium"></span></td>
+								<td class="text-end text-nowrap" x-text="fmtSize(file.size)"></td>
+								<td class="small text-muted" x-text="file.folder"></td>
+								<td class="small text-muted" x-text="fmtDate(file.mtime)"></td>
+							</tr>
+						</template>
+					</tbody>
+				</table>
+			</div>
+			<p class="text-muted small" x-show="visible.length !== files.length">
+				Showing <span x-text="visible.length"></span> of <span x-text="files.length"></span> files.
+			</p>
+		</div>
+
+		<!-- Live transfer-job progress -->
+		<template x-if="job &amp;&amp; job.found">
+			<div class="card mt-3">
+				<div class="card-header d-flex justify-content-between align-items-center">
+					<span class="fw-semibold" x-text="job.label"></span>
+					<span class="badge"
+						:class="{
+							'text-bg-primary': job.status==='running',
+							'text-bg-success': job.status==='completed',
+							'text-bg-danger': job.status==='failed',
+							'text-bg-secondary': job.status==='cancelled'
+						}" x-text="job.status"></span>
+				</div>
+				<div class="card-body">
+					<div class="d-flex justify-content-between small mb-1">
+						<span x-text="job.progress.message"></span>
+						<span x-text="jobPercent + '%'"></span>
+					</div>
+					<div class="progress mb-3" style="height:1.25rem">
+						<div class="progress-bar" role="progressbar"
+							:class="{ 'progress-bar-striped progress-bar-animated': job.status==='running' }"
+							:style="'width:' + jobPercent + '%'"></div>
+					</div>
+					<button class="btn btn-outline-danger btn-sm mb-3" type="button"
+						x-show="jobRunning" x-cloak @click="cancelJob()">Cancel</button>
+					<div class="job-log">
+						<template x-for="(line, i) in job.log" :key="i">
+							<div x-text="line"></div>
+						</template>
+					</div>
+				</div>
+			</div>
+		</template>
+	</div>
+
 </div>
-</bx:output>

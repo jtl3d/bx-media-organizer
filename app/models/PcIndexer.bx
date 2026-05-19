@@ -70,9 +70,9 @@ class {
 
 		// --- 2. Load the existing index for the incremental comparison -----
 		var existing = {};
-		var cacheRows = database.run( "SELECT path, size, mtime FROM pc_files" );
+		var cacheRows = database.run( "SELECT path, size, mtime, root FROM pc_files" );
 		for ( var r in cacheRows ){
-			existing[ r.path ] = { "size" : r.size, "mtime" : r.mtime };
+			existing[ r.path ] = { "size" : r.size, "mtime" : r.mtime, "root" : r.root ?: "" };
 		}
 
 		// --- 3. Walk the file list, hashing only what changed --------------
@@ -128,9 +128,15 @@ class {
 		}
 
 		// --- 4. Prune vanished files (only on a complete run) --------------
+		// Pruning is scoped to the roots we actually scanned, so index entries
+		// for other roots — e.g. files added by a phone-to-PC transfer — survive.
 		if ( !jm.isCancelled( arguments.jobId ) ){
+			var scannedRoots = {};
+			for ( var root in roots ){
+				scannedRoots[ root ] = true;
+			}
 			for ( var oldPath in existing ){
-				if ( !seen.keyExists( oldPath ) ){
+				if ( !seen.keyExists( oldPath ) && scannedRoots.keyExists( existing[ oldPath ].root ) ){
 					database.run( "DELETE FROM pc_files WHERE path = ?", [ oldPath ] );
 					counts.removed++;
 				}

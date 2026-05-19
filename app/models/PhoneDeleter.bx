@@ -1,0 +1,95 @@
+/**
+ * PhoneDeleter
+ * ------------
+ * Deletes selected files from the phone over FTP (FTP DELE), as a cancellable
+ * background job. This is the only operation in the app that removes anything
+ * from the phone — and it is always an explicit, confirmed user action.
+ *
+ * Per-file failures never abort the batch: each is logged and counted, and
+ * the successful deletions still complete. A dropped connection is retried.
+ *
+ * @singleton
+ */
+class {
+
+	property name="database"        inject="Database";
+	property name="settingsService" inject="SettingsService";
+	property name="jobManager"      inject="JobManager";
+	property name="wirebox"         inject="wirebox";
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * Delete the given phone paths. Invoked as a JobManager work closure.
+	 *
+	 * @jobId    the owning job's id
+	 * @paths    array of phone FTP paths to delete
+	 * @password plaintext FTP password (decrypted renderer-side, never stored)
+	 */
+	void function run( required string jobId, required array paths, required string password ){
+		var jm     = variables.jobManager;
+		var config = settingsService.load();
+		var total  = arguments.paths.len();
+
+		var ftp = wirebox.getInstance( "FtpClient" );
+		jm.appendLog( arguments.jobId, "Connecting to #config.ftp.host#:#config.ftp.port#…" );
+		ftp.connect( config.ftp.host, config.ftp.port, config.ftp.user, arguments.password );
+
+		try {
+			var counts = { "deleted" : 0, "failed" : 0 };
+			jm.progress( arguments.jobId, { "current" : 0, "total" : total,
+				"message" : "Deleting #total# file(s)…" } );
+
+			for ( var i = 1; i <= total; i++ ){
+				if ( jm.isCancelled( arguments.jobId ) ){
+					jm.appendLog( arguments.jobId, "Cancelled after #i - 1# of #total# files." );
+					break;
+				}
+
+				var path = arguments.paths[ i ];
+				try {
+					if ( deleteWithRetry( ftp, path, arguments.jobId ) ){
+						database.run( "DELETE FROM phone_files WHERE path = ?", [ path ] );
+						database.run( "DELETE FROM ignore_list WHERE phone_path = ?", [ path ] );
+						counts.deleted++;
+						jm.appendLog( arguments.jobId, "Deleted #path#" );
+					} else {
+						counts.failed++;
+						jm.appendLog( arguments.jobId, "FAILED (server refused): #path#" );
+					}
+				} catch ( any e ){
+					counts.failed++;
+					jm.appendLog( arguments.jobId, "FAILED #path#: #e.message#" );
+				}
+
+				jm.progress( arguments.jobId, { "current" : i, "total" : total,
+					"message" : "#i# / #total# processed", "extra" : duplicate( counts ) } );
+			}
+
+			jm.appendLog( arguments.jobId,
+				"Done — #counts.deleted# deleted, #counts.failed# failed." );
+			jm.progress( arguments.jobId, { "current" : total, "total" : total,
+				"message" : "Deleted #counts.deleted# file(s)"
+					& ( counts.failed ? ", #counts.failed# failed" : "" ),
+				"extra" : duplicate( counts ) } );
+		} finally {
+			ftp.disconnect();
+			jm.appendLog( arguments.jobId, "FTP connection closed." );
+		}
+	}
+
+	/** DELE one file, reconnecting once if the connection has dropped. */
+	private boolean function deleteWithRetry( required any ftp, required string path, required string jobId ){
+		try {
+			return arguments.ftp.deleteFile( arguments.path );
+		} catch ( any e ){
+			jobManager.appendLog( arguments.jobId,
+				"Connection issue on #arguments.path# (#e.message#) — reconnecting…" );
+			arguments.ftp.reconnect();
+			return arguments.ftp.deleteFile( arguments.path );
+		}
+	}
+
+}

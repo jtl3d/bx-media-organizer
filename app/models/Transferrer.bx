@@ -1,0 +1,195 @@
+/**
+ * Transferrer
+ * -----------
+ * Copies "unique to phone" files to the PC, as a cancellable background job.
+ *
+ * For each file:
+ *   1. download it over FTP to a temp file (streamed)
+ *   2. read its EXIF capture date (falling back to the FTP modified time)
+ *   3. move it into <transferDest>/YYYY/MM/<filename>
+ *   4. re-hash it and add it to the PC index (pc_files), then flip the phone
+ *      file to "duplicate" — so it moves from the Transfer view to Duplicates
+ *      and becomes safe to delete from the phone.
+ *
+ * Transfers NEVER delete anything from the phone. Per-file failures are
+ * logged + recorded in transfer_history and never abort the batch.
+ *
+ * @singleton
+ */
+class {
+
+	property name="database"        inject="Database";
+	property name="settingsService" inject="SettingsService";
+	property name="jobManager"      inject="JobManager";
+	property name="appContext"      inject="AppContext";
+	property name="hasher"          inject="Hasher";
+	property name="transferPath"    inject="TransferPath";
+	property name="wirebox"         inject="wirebox";
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * Transfer the given phone files to the PC. Invoked as a JobManager closure.
+	 *
+	 * @jobId    the owning job's id
+	 * @paths    array of phone FTP paths to transfer
+	 * @password plaintext FTP password (decrypted renderer-side, never stored)
+	 */
+	void function run( required string jobId, required array paths, required string password ){
+		var jm     = variables.jobManager;
+		var config = settingsService.load();
+		var dest   = trim( config.transferDest ?: "" );
+
+		if ( !len( dest ) ){
+			jm.appendLog( arguments.jobId, "No transfer destination configured. Set it on the Settings page." );
+			jm.progress( arguments.jobId, { "message" : "Nothing transferred — no destination configured." } );
+			return;
+		}
+		if ( !directoryExists( dest ) ){
+			directoryCreate( dest, true, true );
+		}
+
+		// FTP modified times for the selected files (fallback date source).
+		var mtimes = {};
+		for ( var p in arguments.paths ){
+			var r = database.run( "SELECT mtime FROM phone_files WHERE path = ?", [ p ] );
+			mtimes[ p ] = r.recordCount ? ( r.mtime[ 1 ] ?: "" ) : "";
+		}
+
+		var tempDir = appContext.dataDir() & "/transfer-tmp";
+		if ( !directoryExists( tempDir ) ){
+			directoryCreate( tempDir, true, true );
+		}
+
+		var ftp = wirebox.getInstance( "FtpClient" );
+		jm.appendLog( arguments.jobId, "Connecting to #config.ftp.host#:#config.ftp.port#…" );
+		ftp.connect( config.ftp.host, config.ftp.port, config.ftp.user, arguments.password );
+
+		try {
+			var total  = arguments.paths.len();
+			var counts = { "transferred" : 0, "failed" : 0 };
+			jm.progress( arguments.jobId, { "current" : 0, "total" : total,
+				"message" : "Transferring #total# file(s)…" } );
+
+			for ( var i = 1; i <= total; i++ ){
+				if ( jm.isCancelled( arguments.jobId ) ){
+					jm.appendLog( arguments.jobId, "Cancelled after #i - 1# of #total# files." );
+					break;
+				}
+
+				var phonePath = arguments.paths[ i ];
+				var fileName  = listLast( phonePath, "/" );
+				var tempFile  = tempDir & "/" & createUUID() & "_" & fileName;
+				try {
+					transferOne( arguments.jobId, ftp, phonePath, fileName, tempFile,
+						dest, mtimes[ phonePath ] ?: "" );
+					counts.transferred++;
+				} catch ( any e ){
+					counts.failed++;
+					jm.appendLog( arguments.jobId, "FAILED #phonePath#: #e.message#" );
+					recordHistory( phonePath, "", 0, "", "failed", e.message );
+				}
+				if ( fileExists( tempFile ) ){
+					fileDelete( tempFile );
+				}
+
+				jm.progress( arguments.jobId, { "current" : i, "total" : total,
+					"message" : "#i# / #total# processed", "extra" : duplicate( counts ) } );
+			}
+
+			jm.appendLog( arguments.jobId,
+				"Done — #counts.transferred# transferred, #counts.failed# failed." );
+			jm.progress( arguments.jobId, { "current" : total, "total" : total,
+				"message" : "Transferred #counts.transferred# file(s)"
+					& ( counts.failed ? ", #counts.failed# failed" : "" ),
+				"extra" : duplicate( counts ) } );
+		} finally {
+			ftp.disconnect();
+			jm.appendLog( arguments.jobId, "FTP connection closed." );
+		}
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Internals
+	 * ------------------------------------------------------------------
+	 */
+
+	private void function transferOne(
+		required string jobId, required any ftp, required string phonePath,
+		required string fileName, required string tempFile,
+		required string transferDest, required string ftpMtime
+	){
+		// 1. Download to a temp file (one reconnect on a dropped connection).
+		if ( !downloadWithRetry( arguments.jobId, arguments.ftp, arguments.phonePath, arguments.tempFile )
+			|| !fileExists( arguments.tempFile ) ){
+			throw( type = "TransferError", message = "FTP download failed." );
+		}
+
+		// 2. Capture date: EXIF first (images only), else the FTP modified time.
+		var exif = {};
+		try {
+			exif = imageGetEXIFMetadata( imageRead( arguments.tempFile ) );
+		} catch ( any e ){
+			exif = {};   // not a readable image (video, HEIC, …) — fall back below
+		}
+		var when = transferPath.chooseDate( exif, arguments.ftpMtime );
+		if ( !isDate( when ) ){
+			when = now();
+		}
+
+		// 3. Move into <dest>/YYYY/MM/<filename>.
+		var finalPath = transferPath.destinationPath( arguments.transferDest, arguments.fileName, when );
+		var finalDir  = getDirectoryFromPath( finalPath );
+		if ( !directoryExists( finalDir ) ){
+			directoryCreate( finalDir, true, true );
+		}
+		fileMove( arguments.tempFile, finalPath );
+
+		// 4. Re-hash, add to the PC index, flip the phone file to "duplicate".
+		var sha1     = hasher.sha1OfFile( finalPath );
+		var destFile = createObject( "java", "java.io.File" ).init( finalPath );
+		database.run(
+			"INSERT OR REPLACE INTO pc_files ( path, size, mtime, sha1, root, indexed_at )
+			 VALUES ( ?, ?, ?, ?, ?, ? )",
+			[ finalPath, destFile.length(), destFile.lastModified(), sha1,
+			  arguments.transferDest, database.nowIso() ]
+		);
+		database.run(
+			"UPDATE phone_files SET match_status = 'duplicate', sha1 = ? WHERE path = ?",
+			[ sha1, arguments.phonePath ]
+		);
+		recordHistory( arguments.phonePath, finalPath, destFile.length(), sha1, "success", "" );
+		jobManager.appendLog( arguments.jobId, "Transferred #arguments.phonePath# → #finalPath#" );
+	}
+
+	/** Download a file, reconnecting once if the connection has dropped. */
+	private boolean function downloadWithRetry(
+		required string jobId, required any ftp, required string remotePath, required string localPath
+	){
+		try {
+			return arguments.ftp.downloadTo( arguments.remotePath, arguments.localPath );
+		} catch ( any e ){
+			jobManager.appendLog( arguments.jobId,
+				"Connection issue on #arguments.remotePath# (#e.message#) — reconnecting…" );
+			arguments.ftp.reconnect();
+			return arguments.ftp.downloadTo( arguments.remotePath, arguments.localPath );
+		}
+	}
+
+	private void function recordHistory(
+		required string phonePath, required string destPath, required numeric size,
+		required string sha1, required string status, required string error
+	){
+		database.run(
+			"INSERT INTO transfer_history
+			 ( phone_path, pc_dest_path, size, sha1, status, error, transferred_at )
+			 VALUES ( ?, ?, ?, ?, ?, ?, ? )",
+			[ arguments.phonePath, arguments.destPath, arguments.size,
+			  arguments.sha1, arguments.status, arguments.error, database.nowIso() ]
+		);
+	}
+
+}

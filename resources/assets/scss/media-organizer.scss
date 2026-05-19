@@ -35,6 +35,24 @@
 	}
 }
 
+// Lightweight Alpine-driven modal (confirmation dialogs)
+.bxmo-modal-backdrop {
+	position: fixed;
+	inset: 0;
+	background: rgba(0, 0, 0, 0.55);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 1050;
+}
+
+.bxmo-modal {
+	width: 100%;
+	max-width: 460px;
+	margin: 1rem;
+	box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.5);
+}
+
 // Streamed job log panel
 .job-log {
 	font-family: var(--bs-font-monospace, monospace);

@@ -12,7 +12,8 @@
     "dependencies":{
         "coldbox":"^8.0.0",
         "bx-esapi":"^1.7.0+10",
-        "bx-sqlite":"^1.2.0"
+        "bx-sqlite":"^1.2.0",
+        "bx-image":"*"
     },
     "devDependencies":{
         "testbox":"*",
@@ -27,7 +28,8 @@
         "testbox":"lib/testbox/",
         "route-visualizer":"lib/modules/route-visualizer/",
         "bx-esapi":"runtime/modules/bx-esapi/",
-        "bx-sqlite":"runtime/modules/bx-sqlite/"
+        "bx-sqlite":"runtime/modules/bx-sqlite/",
+        "bx-image":"runtime/modules/bx-image/"
     },
     "scripts":{
         "postInstall":"pathExists .env || cp .env.example .env && package set ignore=[]"

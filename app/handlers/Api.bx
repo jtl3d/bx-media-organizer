@@ -14,6 +14,9 @@ class extends="coldbox.system.EventHandler" {
 	property name="jobManager"      inject="JobManager";
 	property name="pcIndexer"       inject="PcIndexer";
 	property name="phoneScanner"    inject="PhoneScanner";
+	property name="phoneDeleter"    inject="PhoneDeleter";
+	property name="transferrer"     inject="Transferrer";
+	property name="library"         inject="Library";
 
 	/**
 	 * Health / diagnostics endpoint. Confirms the BoxLang app, the data
@@ -129,6 +132,84 @@ class extends="coldbox.system.EventHandler" {
 		var scanner = phoneScanner;
 		var pw = rc.password ?: "";
 		var jobId = jobManager.run( "phoneScan", "Rescan Phone", ( jobId ) => scanner.run( jobId, pw ) );
+		return { "ok" : true, "jobId" : jobId };
+	}
+
+	/**
+	 * --------------------------------------------------------------
+	 * Library — duplicates, transfer candidates, ignore list
+	 * --------------------------------------------------------------
+	 */
+
+	/** Confirmed phone-vs-PC duplicates (with matched PC paths). */
+	function duplicates( event, rc, prc ){
+		return library.duplicates();
+	}
+
+	/** Phone files unique to the phone — transfer candidates. */
+	function transferCandidates( event, rc, prc ){
+		return library.transferCandidates();
+	}
+
+	/** The "keep on phone" ignore list. */
+	function ignoreList( event, rc, prc ){
+		return library.ignoreList();
+	}
+
+	/** Recent phone-to-PC transfer history. */
+	function transferHistory( event, rc, prc ){
+		return library.transferHistory();
+	}
+
+	/** POST — add phone files to the ignore list. Body: { "paths": [ … ] } */
+	function keepOnPhone( event, rc, prc ){
+		library.addToIgnore( rc.paths ?: [] );
+		return { "ok" : true, "count" : arrayLen( rc.paths ?: [] ) };
+	}
+
+	/** POST — remove phone files from the ignore list. Body: { "paths": [ … ] } */
+	function unkeepOnPhone( event, rc, prc ){
+		library.removeFromIgnore( rc.paths ?: [] );
+		return { "ok" : true, "count" : arrayLen( rc.paths ?: [] ) };
+	}
+
+	/**
+	 * POST — delete selected files from the phone over FTP (background job).
+	 * Body: { "paths": [ … ], "password": "<plaintext>" }
+	 */
+	function deleteFromPhone( event, rc, prc ){
+		var paths = rc.paths ?: [];
+		if ( !arrayLen( paths ) ){
+			return { "ok" : false, "error" : "No files selected." };
+		}
+		var running = jobManager.runningJobId( "phoneDelete" );
+		if ( len( running ) ){
+			return { "ok" : false, "error" : "A delete is already running.", "jobId" : running };
+		}
+		var deleter = phoneDeleter;
+		var pw = rc.password ?: "";
+		var jobId = jobManager.run( "phoneDelete", "Delete from phone",
+			( jobId ) => deleter.run( jobId, paths, pw ) );
+		return { "ok" : true, "jobId" : jobId };
+	}
+
+	/**
+	 * POST — transfer selected unique phone files to the PC (background job).
+	 * Body: { "paths": [ … ], "password": "<plaintext>" }
+	 */
+	function transferToPc( event, rc, prc ){
+		var paths = rc.paths ?: [];
+		if ( !arrayLen( paths ) ){
+			return { "ok" : false, "error" : "No files selected." };
+		}
+		var running = jobManager.runningJobId( "transfer" );
+		if ( len( running ) ){
+			return { "ok" : false, "error" : "A transfer is already running.", "jobId" : running };
+		}
+		var tr = transferrer;
+		var pw = rc.password ?: "";
+		var jobId = jobManager.run( "transfer", "Transfer to PC",
+			( jobId ) => tr.run( jobId, paths, pw ) );
 		return { "ok" : true, "jobId" : jobId };
 	}
 
