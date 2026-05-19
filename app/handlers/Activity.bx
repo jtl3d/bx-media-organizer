@@ -1,0 +1,11 @@
+/**
+ * Activity — a scrollable log of recent operations (scans, deletes, transfers).
+ * Fully built in Phase 5.
+ */
+class extends="coldbox.system.EventHandler" {
+
+	function index( event, rc, prc ){
+		event.setView( "activity/index" );
+	}
+
+}

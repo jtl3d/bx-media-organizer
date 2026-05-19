@@ -1,0 +1,125 @@
+/**
+ * SettingsService
+ * ---------------
+ * Loads and persists the app configuration as JSON in the user-data directory.
+ *
+ * The FTP password is NEVER stored here in plaintext. The renderer encrypts it
+ * with Electron's safeStorage (OS keychain) and this service only ever sees /
+ * stores the resulting base64 ciphertext under `ftp.passwordEnc`. Decryption
+ * also happens Electron-side.
+ *
+ * @singleton
+ */
+class {
+
+	property name="appContext" inject="AppContext";
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * Default configuration — ships with safe placeholders, no secrets.
+	 */
+	struct function defaults(){
+		return {
+			"ftp" : {
+				"host"        : "",
+				"port"        : 2121,
+				"user"        : "anonymous",
+				"passwordEnc" : ""
+			},
+			"phoneRoots"   : [ "/storage/emulated/0/DCIM/Camera" ],
+			"pcRoots"      : [],
+			"transferDest" : "",
+			"maxFileMB"    : 0
+		};
+	}
+
+	/**
+	 * Read the config from disk, falling back to (and merging in) defaults so a
+	 * partial / older file never produces missing keys.
+	 */
+	struct function load(){
+		var config = defaults();
+		var path   = appContext.configPath();
+
+		if ( fileExists( path ) ){
+			try {
+				var raw = fileRead( path );
+				if ( isJSON( raw ) ){
+					config = deepMerge( config, jsonDeserialize( raw ) );
+				}
+			} catch ( any e ){
+				// Corrupt config — fall back to defaults rather than crash.
+			}
+		}
+		return config;
+	}
+
+	/**
+	 * A view-safe copy of the config: the encrypted password blob is replaced
+	 * with a simple `passwordSet` boolean so the cipher never reaches the page.
+	 */
+	struct function loadForDisplay(){
+		var config = load();
+		var enc    = config.ftp.passwordEnc ?: "";
+		config.ftp.delete( "passwordEnc" );
+		config.ftp[ "passwordSet" ] = len( enc ) > 0;
+		return config;
+	}
+
+	/**
+	 * Persist non-secret settings. The existing encrypted password is preserved
+	 * unless `incoming.ftp.passwordEnc` is explicitly provided (non-empty).
+	 */
+	struct function save( required struct incoming ){
+		var current = load();
+		var merged  = deepMerge( current, arguments.incoming );
+
+		// Never let a blank incoming password wipe a stored one.
+		if ( !len( trim( arguments.incoming.ftp.passwordEnc ?: "" ) ) ){
+			merged.ftp.passwordEnc = current.ftp.passwordEnc ?: "";
+		}
+
+		writeConfig( merged );
+		return merged;
+	}
+
+	/** Persist only the encrypted FTP password (called after safeStorage encrypt). */
+	void function setPasswordEnc( required string passwordEnc ){
+		var config = load();
+		config.ftp.passwordEnc = arguments.passwordEnc;
+		writeConfig( config );
+	}
+
+	/** The stored encrypted password blob ("" if none). */
+	string function getPasswordEnc(){
+		return load().ftp.passwordEnc ?: "";
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Internals
+	 * ------------------------------------------------------------------
+	 */
+
+	private void function writeConfig( required struct config ){
+		fileWrite( appContext.configPath(), jsonSerialize( data = arguments.config ) );
+	}
+
+	/** Recursively merge `source` over `target` (source wins on scalar keys). */
+	private struct function deepMerge( required struct target, required struct source ){
+		var result = duplicate( arguments.target );
+		for ( var key in arguments.source ){
+			var val = arguments.source[ key ];
+			if ( isStruct( val ) && result.keyExists( key ) && isStruct( result[ key ] ) ){
+				result[ key ] = deepMerge( result[ key ], val );
+			} else {
+				result[ key ] = val;
+			}
+		}
+		return result;
+	}
+
+}

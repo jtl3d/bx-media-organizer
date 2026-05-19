@@ -1,0 +1,196 @@
+/**
+ * Database
+ * --------
+ * The SQLite data layer. Owns the (ad-hoc) datasource definition, runs schema
+ * migrations on startup, and exposes thin query helpers used by every service.
+ *
+ * SQLite is reached through the `bx-sqlite` BoxLang module (the JDBC driver).
+ * WAL journal mode is enabled so background scan threads can write while the
+ * UI thread reads without lock contention.
+ *
+ * Schema (5 tables):
+ *   pc_files          — SHA1 index of PC photo/video files (incremental cache)
+ *   phone_files       — last phone walk + phone-file hash cache + match status
+ *   ignore_list       — "keep on phone" — files excluded from the duplicates view
+ *   transfer_history  — audit of phone-to-PC transfers
+ *   meta              — key/value store for dashboard state & schema version
+ *
+ * @singleton
+ */
+class {
+
+	property name="appContext" inject="AppContext";
+
+	/** Bumped whenever the schema changes; drives future migrations. */
+	variables.SCHEMA_VERSION = 1;
+
+	function init(){
+		return this;
+	}
+
+	/** WireBox calls this once dependencies are injected. */
+	function onDIComplete(){
+		variables.dsn = {
+			"driver"   : "sqlite",
+			"database" : appContext.dbPath()
+		};
+		migrate();
+		return this;
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Query helpers
+	 * ------------------------------------------------------------------
+	 */
+
+	/** Run a query / statement against the SQLite datasource. Returns a query object. */
+	function run( required string sql, array params = [] ){
+		return queryExecute( arguments.sql, arguments.params, { "datasource" : variables.dsn } );
+	}
+
+	/** Run a single-column COUNT/aggregate query and return the scalar number. */
+	numeric function scalar( required string sql, array params = [] ){
+		var q = run( arguments.sql, arguments.params );
+		if ( !q.recordCount ){
+			return 0;
+		}
+		return q[ listFirst( q.columnList ) ][ 1 ];
+	}
+
+	/** Convert a query object into a plain array of row structs (JSON-friendly). */
+	array function toArray( required query q ){
+		var out = [];
+		for ( var row in arguments.q ){
+			out.append( row );
+		}
+		return out;
+	}
+
+	/** Current timestamp as a sortable ISO-8601 string — used for audit columns. */
+	string function nowIso(){
+		return dateTimeFormat( now(), "yyyy-MM-dd'T'HH:mm:ss" );
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Meta key/value store
+	 * ------------------------------------------------------------------
+	 */
+
+	string function getMeta( required string key, string defaultValue = "" ){
+		var q = run( "SELECT value FROM meta WHERE key = ?", [ arguments.key ] );
+		return q.recordCount ? q.value[ 1 ] : arguments.defaultValue;
+	}
+
+	void function setMeta( required string key, required string value ){
+		run(
+			"INSERT OR REPLACE INTO meta ( key, value ) VALUES ( ?, ? )",
+			[ arguments.key, arguments.value ]
+		);
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Dashboard snapshot
+	 * ------------------------------------------------------------------
+	 */
+
+	/** A quick stats snapshot for the main dashboard. */
+	struct function stats(){
+		return {
+			"pcFileCount"     : scalar( "SELECT COUNT(*) AS c FROM pc_files" ),
+			"phoneFileCount"  : scalar( "SELECT COUNT(*) AS c FROM phone_files" ),
+			"duplicateCount"  : scalar( "SELECT COUNT(*) AS c FROM phone_files WHERE match_status = 'duplicate'" ),
+			"pendingTransfer" : scalar( "SELECT COUNT(*) AS c FROM phone_files WHERE match_status = 'unique'" ),
+			"ignoreCount"     : scalar( "SELECT COUNT(*) AS c FROM ignore_list" ),
+			"transferCount"   : scalar( "SELECT COUNT(*) AS c FROM transfer_history WHERE status = 'success'" ),
+			"lastPcScan"      : getMeta( "lastPcScan", "" ),
+			"lastPhoneWalk"   : getMeta( "lastPhoneWalk", "" ),
+			"schemaVersion"   : getMeta( "schemaVersion", "0" ),
+			"dbPath"          : appContext.dbPath()
+		};
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Schema migration
+	 * ------------------------------------------------------------------
+	 */
+
+	/** Create tables & indexes if they do not exist. Idempotent. */
+	void function migrate(){
+		// WAL: readers never block the single writer — important for background scans.
+		run( "PRAGMA journal_mode = WAL" );
+
+		// --- pc_files: SHA1 index of PC files (incremental via size + mtime) ---
+		run( "
+			CREATE TABLE IF NOT EXISTS pc_files (
+				path        TEXT PRIMARY KEY,
+				size        INTEGER NOT NULL,
+				mtime       INTEGER NOT NULL,
+				sha1        TEXT    NOT NULL,
+				root        TEXT,
+				indexed_at  TEXT
+			)
+		" );
+		run( "CREATE INDEX IF NOT EXISTS idx_pc_size ON pc_files( size )" );
+		run( "CREATE INDEX IF NOT EXISTS idx_pc_sha1 ON pc_files( sha1 )" );
+
+		// --- phone_files: last phone walk + hash cache + match status ---
+		// match_status: pending | collision | duplicate | unique | skipped
+		run( "
+			CREATE TABLE IF NOT EXISTS phone_files (
+				path          TEXT PRIMARY KEY,
+				size          INTEGER NOT NULL,
+				mtime         TEXT,
+				sha1          TEXT,
+				root          TEXT,
+				match_status  TEXT NOT NULL DEFAULT 'pending',
+				exif_date     TEXT,
+				seen_at       TEXT,
+				hashed_at     TEXT
+			)
+		" );
+		run( "CREATE INDEX IF NOT EXISTS idx_phone_size ON phone_files( size )" );
+		run( "CREATE INDEX IF NOT EXISTS idx_phone_sha1 ON phone_files( sha1 )" );
+		run( "CREATE INDEX IF NOT EXISTS idx_phone_status ON phone_files( match_status )" );
+
+		// --- ignore_list: "keep on phone" ---
+		run( "
+			CREATE TABLE IF NOT EXISTS ignore_list (
+				phone_path  TEXT PRIMARY KEY,
+				sha1        TEXT,
+				size        INTEGER,
+				reason      TEXT,
+				added_at    TEXT
+			)
+		" );
+
+		// --- transfer_history: audit of phone-to-PC transfers ---
+		run( "
+			CREATE TABLE IF NOT EXISTS transfer_history (
+				id              INTEGER PRIMARY KEY AUTOINCREMENT,
+				phone_path      TEXT NOT NULL,
+				pc_dest_path    TEXT,
+				size            INTEGER,
+				sha1            TEXT,
+				status          TEXT NOT NULL,
+				error           TEXT,
+				transferred_at  TEXT
+			)
+		" );
+		run( "CREATE INDEX IF NOT EXISTS idx_transfer_phone ON transfer_history( phone_path )" );
+
+		// --- meta: key/value store ---
+		run( "
+			CREATE TABLE IF NOT EXISTS meta (
+				key    TEXT PRIMARY KEY,
+				value  TEXT
+			)
+		" );
+
+		setMeta( "schemaVersion", variables.SCHEMA_VERSION );
+	}
+
+}

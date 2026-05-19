@@ -1,0 +1,10 @@
+{
+	"port": 59700,
+	"host": "127.0.0.1",
+	"webRoot": "public",
+	"serverHome": ".boxlang",
+	"configPath": ".boxlang-dev.json",
+	"rewrites": true,
+	"debug": false,
+	"envFile": ".env"
+}

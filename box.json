@@ -1,0 +1,38 @@
+{
+    "name":"BX Media Organizer",
+    "version":"0.1.0",
+    "author":"John Liljegren",
+    "location":"forgeboxStorage",
+    "slug":"bx-media-organizer",
+    "createPackageDirectory":false,
+    "type":"mvc",
+    "language":"boxlang",
+    "shortDescription":"Desktop app to deduplicate photos/videos between an Android phone (over FTP) and a Windows PC.",
+    "ignore":[],
+    "dependencies":{
+        "coldbox":"^8.0.0",
+        "bx-esapi":"^1.7.0+10",
+        "bx-sqlite":"^1.2.0"
+    },
+    "devDependencies":{
+        "testbox":"*",
+        "route-visualizer":"*",
+        "testbox-cli":"*"
+    },
+    "installPathConventions":{
+        "modules":"lib/modules"
+    },
+    "installPaths":{
+        "coldbox":"lib/coldbox/",
+        "testbox":"lib/testbox/",
+        "route-visualizer":"lib/modules/route-visualizer/",
+        "bx-esapi":"runtime/modules/bx-esapi/",
+        "bx-sqlite":"runtime/modules/bx-sqlite/"
+    },
+    "scripts":{
+        "postInstall":"pathExists .env || cp .env.example .env && package set ignore=[]"
+    },
+    "testbox":{
+        "runner":"http://localhost:59700/tests/runner.cfm"
+    }
+}

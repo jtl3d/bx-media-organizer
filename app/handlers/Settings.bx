@@ -1,0 +1,15 @@
+/**
+ * Settings — FTP connection, phone roots, PC folders, transfer destination
+ * and the max-file-size threshold. Persisted as JSON; the FTP password is
+ * handled separately via Electron safeStorage.
+ */
+class extends="coldbox.system.EventHandler" {
+
+	property name="settingsService" inject="SettingsService";
+
+	function index( event, rc, prc ){
+		prc.config = settingsService.loadForDisplay();
+		event.setView( "settings/index" );
+	}
+
+}

@@ -1,0 +1,213 @@
+/**
+ * JobManager
+ * ----------
+ * Runs long operations (PC scan, phone walk, batch delete/transfer) on a
+ * background thread so the BoxLang request thread is never blocked, and tracks
+ * their live state for the UI to poll.
+ *
+ * Transport decision: the front end *polls* `/api/jobStatus` — chosen over SSE
+ * for simplicity and robustness (no connection-lifecycle edge cases). Used
+ * consistently across the whole app.
+ *
+ * Design notes:
+ *   - The job registry lives in `application` scope so the worker thread can
+ *     reach it without relying on thread lexical-scope capture.
+ *   - The spawned thread body is deliberately trivial — it only touches
+ *     `application` and `attributes` — then hands off to `execute()`.
+ *   - The actual work is a closure `function( jobId )` supplied by the caller;
+ *     closures reliably capture their defining scope, so a service's work
+ *     closure can still call back into that service.
+ *   - Cancellation is cooperative: work closures must poll `isCancelled()`.
+ *
+ * @singleton
+ */
+class {
+
+	/** Max log lines kept per job (ring-buffer style). */
+	variables.MAX_LOG_LINES = 300;
+
+	function init(){
+		return this;
+	}
+
+	function onDIComplete(){
+		// The shared registry: jobId -> job struct. Application-scoped so any
+		// worker thread can find it.
+		if ( !application.keyExists( "bxmoJobs" ) ){
+			application.bxmoJobs = {};
+		}
+		return this;
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Public API
+	 * ------------------------------------------------------------------
+	 */
+
+	/**
+	 * Register a job and run its work closure on a background thread.
+	 *
+	 * @type  short machine type, e.g. "pcScan"
+	 * @label human-readable label
+	 * @work  closure: function( jobId ) — the work to perform
+	 * @total optional known total for progress (0 = indeterminate)
+	 *
+	 * @return the new job id
+	 */
+	string function run( required string type, required string label, required any work, numeric total = 0 ){
+		var jobId = create( arguments.type, arguments.label, arguments.total );
+		application.bxmoJobs[ jobId ].work = arguments.work;
+
+		thread name="bxmo_#jobId#" jobId=jobId {
+			application.wirebox
+				.getInstance( "JobManager" )
+				.execute( attributes.jobId );
+		}
+
+		return jobId;
+	}
+
+	/** Register a job without starting a thread (caller drives it). Returns jobId. */
+	string function create( required string type, required string label, numeric total = 0 ){
+		var jobId = createUUID();
+		application.bxmoJobs[ jobId ] = {
+			"id"              : jobId,
+			"type"            : arguments.type,
+			"label"           : arguments.label,
+			"status"          : "running",
+			"progress"        : { "current" : 0, "total" : arguments.total, "message" : "Starting…", "extra" : {} },
+			"log"             : [],
+			"startedAt"       : nowIso(),
+			"finishedAt"      : "",
+			"cancelRequested" : false,
+			"error"           : "",
+			"work"            : ""
+		};
+		return jobId;
+	}
+
+	/** Worker entry point — invoked on the background thread. */
+	void function execute( required string jobId ){
+		if ( !exists( arguments.jobId ) ){
+			return;
+		}
+		var job = application.bxmoJobs[ arguments.jobId ];
+		try {
+			job.work( arguments.jobId );
+			finish( arguments.jobId, isCancelled( arguments.jobId ) ? "cancelled" : "completed" );
+		} catch ( any e ){
+			job.error = e.message & ( len( e.detail ?: "" ) ? " — " & e.detail : "" );
+			appendLog( arguments.jobId, "ERROR: " & job.error );
+			finish( arguments.jobId, "failed" );
+		}
+	}
+
+	/** Merge progress fields into a job. `data` may hold current/total/message/extra. */
+	void function progress( required string jobId, required struct data ){
+		if ( !exists( arguments.jobId ) ){
+			return;
+		}
+		lock name="bxmojob_#arguments.jobId#" type="exclusive" timeout="5" {
+			var job = application.bxmoJobs[ arguments.jobId ];
+			for ( var key in arguments.data ){
+				job.progress[ key ] = arguments.data[ key ];
+			}
+		}
+	}
+
+	/** Append a timestamped line to a job's streamed log. */
+	void function appendLog( required string jobId, required string line ){
+		if ( !exists( arguments.jobId ) ){
+			return;
+		}
+		lock name="bxmojob_#arguments.jobId#" type="exclusive" timeout="5" {
+			var job = application.bxmoJobs[ arguments.jobId ];
+			job.log.append( timeFormat( now(), "HH:mm:ss" ) & "  " & arguments.line );
+			while ( job.log.len() > variables.MAX_LOG_LINES ){
+				job.log.deleteAt( 1 );
+			}
+		}
+	}
+
+	/** Request cooperative cancellation. Work closures must poll isCancelled(). */
+	void function requestCancel( required string jobId ){
+		if ( !exists( arguments.jobId ) ){
+			return;
+		}
+		application.bxmoJobs[ arguments.jobId ].cancelRequested = true;
+		appendLog( arguments.jobId, "Cancellation requested…" );
+	}
+
+	boolean function isCancelled( required string jobId ){
+		return exists( arguments.jobId ) && application.bxmoJobs[ arguments.jobId ].cancelRequested;
+	}
+
+	/** A JSON-safe snapshot of one job (the `work` closure is stripped). */
+	struct function get( required string jobId ){
+		if ( !exists( arguments.jobId ) ){
+			return { "found" : false };
+		}
+		lock name="bxmojob_#arguments.jobId#" type="readonly" timeout="5" {
+			var job = application.bxmoJobs[ arguments.jobId ];
+			return {
+				"found"           : true,
+				"id"              : job.id,
+				"type"            : job.type,
+				"label"           : job.label,
+				"status"          : job.status,
+				"progress"        : duplicate( job.progress ),
+				"log"             : duplicate( job.log ),
+				"startedAt"       : job.startedAt,
+				"finishedAt"      : job.finishedAt,
+				"cancelRequested" : job.cancelRequested,
+				"error"           : job.error
+			};
+		}
+	}
+
+	/** Snapshots of every known job, newest first. */
+	array function list(){
+		var out = [];
+		for ( var jobId in application.bxmoJobs ){
+			out.append( get( jobId ) );
+		}
+		out.sort( ( a, b ) => dateCompare( b.startedAt, a.startedAt ) );
+		return out;
+	}
+
+	/** True if a job of the given type is currently running. */
+	boolean function isTypeRunning( required string type ){
+		for ( var jobId in application.bxmoJobs ){
+			var job = application.bxmoJobs[ jobId ];
+			if ( job.type == arguments.type && job.status == "running" ){
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Internals
+	 * ------------------------------------------------------------------
+	 */
+
+	private boolean function exists( required string jobId ){
+		return application.keyExists( "bxmoJobs" ) && application.bxmoJobs.keyExists( arguments.jobId );
+	}
+
+	private void function finish( required string jobId, required string status ){
+		if ( !exists( arguments.jobId ) ){
+			return;
+		}
+		var job        = application.bxmoJobs[ arguments.jobId ];
+		job.status     = arguments.status;
+		job.finishedAt = nowIso();
+	}
+
+	private string function nowIso(){
+		return dateTimeFormat( now(), "yyyy-MM-dd'T'HH:mm:ss" );
+	}
+
+}

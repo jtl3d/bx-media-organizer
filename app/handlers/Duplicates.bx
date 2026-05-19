@@ -1,0 +1,11 @@
+/**
+ * Duplicates — phone files confirmed to already exist on the PC.
+ * Fully built in Phase 4.
+ */
+class extends="coldbox.system.EventHandler" {
+
+	function index( event, rc, prc ){
+		event.setView( "duplicates/index" );
+	}
+
+}

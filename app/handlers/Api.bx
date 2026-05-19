@@ -1,0 +1,120 @@
+/**
+ * Api
+ * ---
+ * JSON endpoints consumed by the Alpine.js front end. Every action returns a
+ * struct/array, which ColdBox marshals to JSON automatically.
+ *
+ * Reachable via convention routing as /api/<action>.
+ */
+class extends="coldbox.system.EventHandler" {
+
+	property name="database"        inject="Database";
+	property name="appContext"      inject="AppContext";
+	property name="settingsService" inject="SettingsService";
+	property name="jobManager"      inject="JobManager";
+
+	/**
+	 * Health / diagnostics endpoint. Confirms the BoxLang app, the data
+	 * directory, and the SQLite layer are all wired up correctly.
+	 */
+	function health( event, rc, prc ){
+		return {
+			"ok"       : true,
+			"app"      : "BX Media Organizer",
+			"time"     : dateTimeFormat( now(), "yyyy-MM-dd'T'HH:mm:ss" ),
+			"dataDir"  : appContext.dataDir(),
+			"database" : database.stats()
+		};
+	}
+
+	/** Dashboard stats snapshot. */
+	function stats( event, rc, prc ){
+		return database.stats();
+	}
+
+	/**
+	 * --------------------------------------------------------------
+	 * Settings
+	 * --------------------------------------------------------------
+	 */
+
+	/** GET current settings (password replaced with a `passwordSet` boolean). */
+	function settings( event, rc, prc ){
+		return settingsService.loadForDisplay();
+	}
+
+	/** POST — persist non-secret settings. Body is the full config JSON. */
+	function saveSettings( event, rc, prc ){
+		var incoming = {
+			"ftp" : {
+				"host"        : rc.ftp.host ?: "",
+				"port"        : val( rc.ftp.port ?: 2121 ),
+				"user"        : rc.ftp.user ?: "",
+				"passwordEnc" : rc.ftp.passwordEnc ?: ""
+			},
+			"phoneRoots"   : rc.phoneRoots ?: [],
+			"pcRoots"      : rc.pcRoots ?: [],
+			"transferDest" : rc.transferDest ?: "",
+			"maxFileMB"    : val( rc.maxFileMB ?: 0 )
+		};
+		settingsService.save( incoming );
+		return { "ok" : true, "config" : settingsService.loadForDisplay() };
+	}
+
+	/**
+	 * POST — persist the safeStorage-encrypted FTP password.
+	 * Body: { "passwordEnc": "<base64>" }
+	 */
+	function savePassword( event, rc, prc ){
+		settingsService.setPasswordEnc( rc.passwordEnc ?: "" );
+		return { "ok" : true, "passwordSet" : len( rc.passwordEnc ?: "" ) > 0 };
+	}
+
+	/**
+	 * --------------------------------------------------------------
+	 * Background jobs
+	 * --------------------------------------------------------------
+	 */
+
+	/** Poll a single job's live status. Query: ?id=<jobId> */
+	function jobStatus( event, rc, prc ){
+		return jobManager.get( rc.id ?: "" );
+	}
+
+	/** All known jobs, newest first. */
+	function jobs( event, rc, prc ){
+		return jobManager.list();
+	}
+
+	/** POST — request cooperative cancellation of a job. Body/query: id */
+	function cancelJob( event, rc, prc ){
+		jobManager.requestCancel( rc.id ?: "" );
+		return { "ok" : true };
+	}
+
+	/**
+	 * POST — start a trivial demo job. Proves the background-job + polling
+	 * pipeline end-to-end; superseded by the real scans in Phases 2 & 3.
+	 */
+	function runDemoJob( event, rc, prc ){
+		var jm = jobManager;
+		var jobId = jm.run( "demo", "Demo background job", ( jobId ) => {
+			var steps = 24;
+			for ( var i = 1; i <= steps; i++ ){
+				if ( jm.isCancelled( jobId ) ){
+					jm.appendLog( jobId, "Stopped early at user request." );
+					break;
+				}
+				jm.progress( jobId, {
+					"current" : i,
+					"total"   : steps,
+					"message" : "Processing step #i# of #steps#…"
+				} );
+				jm.appendLog( jobId, "Completed step #i#." );
+				sleep( 400 );
+			}
+		} );
+		return { "ok" : true, "jobId" : jobId };
+	}
+
+}

@@ -1,0 +1,11 @@
+/**
+ * Transfer — phone files with no match on the PC ("unique to phone").
+ * Fully built in Phase 4.
+ */
+class extends="coldbox.system.EventHandler" {
+
+	function index( event, rc, prc ){
+		event.setView( "transfer/index" );
+	}
+
+}

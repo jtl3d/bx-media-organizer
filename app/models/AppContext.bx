@@ -1,0 +1,68 @@
+/**
+ * AppContext
+ * ----------
+ * Resolves and owns the application's user-data directory — the single place on
+ * disk where the app keeps its SQLite database, JSON config, and rolling logs.
+ *
+ * The directory is discovered from the environment, in priority order:
+ *   1. APP_USER_DATA  — set by the Electron main process to app.getPath('userData')
+ *   2. BOXLANG_HOME   — set by the Electron main process / MiniServer
+ *   3. the OS temp directory (fallback, used by tests)
+ *
+ * @singleton
+ */
+class {
+
+	function init(){
+		variables.dataDir = resolveDataDir();
+		ensureDir( variables.dataDir );
+		ensureDir( logsDir() );
+		return this;
+	}
+
+	/** Base user-data directory holding all app state. */
+	string function dataDir(){
+		return variables.dataDir;
+	}
+
+	/** Absolute path to the SQLite database file. */
+	string function dbPath(){
+		return variables.dataDir & "/media-organizer.sqlite";
+	}
+
+	/** Absolute path to the JSON config file. */
+	string function configPath(){
+		return variables.dataDir & "/config.json";
+	}
+
+	/** Directory for rolling activity logs. */
+	string function logsDir(){
+		return variables.dataDir & "/logs";
+	}
+
+	/**
+	 * Resolve the data directory from the environment, with fallbacks.
+	 * A `bx-media-organizer` subfolder is always appended so the app never
+	 * pollutes a shared parent (e.g. the dev-mode Electron userData folder).
+	 */
+	private string function resolveDataDir(){
+		var base = getSystemSetting( "APP_USER_DATA", "" );
+
+		if ( !len( trim( base ) ) ) {
+			base = getSystemSetting( "BOXLANG_HOME", "" );
+		}
+		if ( !len( trim( base ) ) ) {
+			base = getTempDirectory();
+		}
+
+		// Normalise: strip any trailing slashes, then append our namespace.
+		return reReplace( trim( base ), "[\\/]+$", "" ) & "/bx-media-organizer";
+	}
+
+	private void function ensureDir( required string dir ){
+		if ( !directoryExists( arguments.dir ) ){
+			directoryCreate( arguments.dir, true, true );
+		}
+	}
+
+}

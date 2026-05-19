@@ -1,0 +1,100 @@
+<bx:output>
+<bx:set activeHandler = lCase( listFirst( event.getCurrentEvent(), "." ) ) >
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>BX Media Organizer</title>
+	#getInstance( "ViteHelper" ).styles( "app" )#
+</head>
+<body class="app-body">
+
+	<!-- Top navigation -->
+	<nav class="navbar navbar-expand-lg sticky-top app-navbar">
+		<div class="container-fluid">
+			<a class="navbar-brand app-brand fw-semibold" href="/">
+				<span class="brand-mark">📷</span> BX Media Organizer
+			</a>
+			<button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="##navbarNav">
+				<span class="navbar-toggler-icon"></span>
+			</button>
+			<div class="collapse navbar-collapse" id="navbarNav">
+				<ul class="navbar-nav me-auto">
+					<li class="nav-item">
+						<a class="nav-link #activeHandler eq 'dashboard' ? 'active' : ''#" href="/">Dashboard</a>
+					</li>
+					<li class="nav-item">
+						<a class="nav-link #activeHandler eq 'duplicates' ? 'active' : ''#" href="/duplicates">Duplicates</a>
+					</li>
+					<li class="nav-item">
+						<a class="nav-link #activeHandler eq 'transfer' ? 'active' : ''#" href="/transfer">Transfer</a>
+					</li>
+					<li class="nav-item">
+						<a class="nav-link #activeHandler eq 'activity' ? 'active' : ''#" href="/activity">Activity Log</a>
+					</li>
+					<li class="nav-item">
+						<a class="nav-link #activeHandler eq 'settings' ? 'active' : ''#" href="/settings">Settings</a>
+					</li>
+				</ul>
+				<ul class="navbar-nav">
+					<li class="nav-item">
+						<button id="themeToggleBtn" class="theme-toggle-btn" type="button" title="Toggle dark/light mode" aria-label="Toggle dark/light mode">
+							<span id="themeIcon" aria-hidden="true">🌙</span>
+						</button>
+					</li>
+				</ul>
+			</div>
+		</div>
+	</nav>
+
+	<!-- Page content -->
+	<main class="app-main">
+		#view()#
+	</main>
+
+	#getInstance( "ViteHelper" ).scripts( "app" )#
+
+	<script>
+		const THEME_STORAGE_KEY = 'bxmo-theme';
+
+		function getInitialTheme() {
+			try {
+				const stored = localStorage.getItem( THEME_STORAGE_KEY );
+				if ( stored === 'dark' || stored === 'light' ) {
+					return stored;
+				}
+			} catch ( error ) {
+				console.warn( 'Could not read theme preference', error );
+			}
+			return 'dark';
+		}
+
+		function setTheme( theme ) {
+			const resolved = theme === 'light' ? 'light' : 'dark';
+			document.documentElement.setAttribute( 'data-bs-theme', resolved );
+			const icon = document.getElementById( 'themeIcon' );
+			if ( icon ) {
+				icon.textContent = resolved === 'dark' ? '☀️' : '🌙';
+			}
+			try {
+				localStorage.setItem( THEME_STORAGE_KEY, resolved );
+			} catch ( error ) {
+				console.warn( 'Could not persist theme preference', error );
+			}
+		}
+
+		document.addEventListener( 'DOMContentLoaded', function () {
+			setTheme( getInitialTheme() );
+			const btn = document.getElementById( 'themeToggleBtn' );
+			if ( btn ) {
+				btn.addEventListener( 'click', function () {
+					const current = document.documentElement.getAttribute( 'data-bs-theme' ) === 'light' ? 'light' : 'dark';
+					setTheme( current === 'dark' ? 'light' : 'dark' );
+				} );
+			}
+		} );
+	</script>
+</body>
+</html>
+</bx:output>

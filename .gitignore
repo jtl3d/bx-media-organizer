@@ -1,0 +1,49 @@
+# General Ignores + IDE
+.DS_Store
+settings.xml
+WEB-INF
+build/**
+
+# Engines + Database + CBFS + Secrets
+.tmp/**
+.env
+.cbfs/**
+docker/.db/**
+.boxlang/**
+
+# Vite
+/public/includes/build/**
+
+# logs + tests
+app/logs/**
+runtime/bin/**
+runtime/lib/**
+runtime/modules/**
+runtime/VERSION
+tests/results/**
+
+# npm
+**/node_modules/*
+npm-debug.log
+yarn-error.log
+
+## Ignored Dependencies
+.devcontainer/.db/**
+effective-pom.xml
+
+## Global Libs
+lib/**
+!lib/java/
+!lib/java/**
+!lib/modules/
+!lib/modules/.gitkeep
+
+## Project-local JDK (downloaded, not committed — see README)
+.jdk21/**
+
+## Electron Forge packaging output
+dist/**
+out/**
+
+## Downloaded archives
+*.zip

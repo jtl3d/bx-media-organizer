@@ -1,0 +1,54 @@
+// BX Media Organizer — app-specific styles
+// =========================================
+// Layered on top of Bootstrap 5 + the BoxLang theme.
+
+// Alpine.js: hide elements until Alpine has initialised them.
+[x-cloak] {
+	display: none !important;
+}
+
+.app-main {
+	min-height: calc(100vh - 70px);
+}
+
+.brand-mark {
+	font-size: 1.15rem;
+}
+
+// Dashboard stat cards
+.stat-card {
+	.stat-num {
+		font-size: 2rem;
+		font-weight: 700;
+		line-height: 1.1;
+	}
+
+	.stat-cap {
+		font-weight: 600;
+		margin-top: 0.15rem;
+	}
+
+	.stat-sub {
+		font-size: 0.8rem;
+		opacity: 0.7;
+		margin-top: 0.1rem;
+	}
+}
+
+// Streamed job log panel
+.job-log {
+	font-family: var(--bs-font-monospace, monospace);
+	font-size: 0.8rem;
+	background: var(--bs-tertiary-bg, rgba(0, 0, 0, 0.25));
+	border-radius: 0.375rem;
+	padding: 0.6rem 0.8rem;
+	max-height: 220px;
+	overflow-y: auto;
+	white-space: pre-wrap;
+	word-break: break-word;
+
+	&:empty::before {
+		content: "No log output yet.";
+		opacity: 0.5;
+	}
+}

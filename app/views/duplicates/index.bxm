@@ -1,0 +1,10 @@
+<bx:output>
+<div class="container-lg py-4">
+	<h1 class="h3 mb-1">Duplicates</h1>
+	<p class="text-muted">Phone files confirmed to already exist on your PC.</p>
+	<div class="alert alert-secondary mt-3">
+		This view is built in <strong>Phase 4</strong>. Run a phone scan first (Phase 3) to
+		populate duplicates.
+	</div>
+</div>
+</bx:output>

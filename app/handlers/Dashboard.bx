@@ -1,0 +1,14 @@
+/**
+ * Dashboard — the app's home view: at-a-glance state plus the two big
+ * "Rescan PC" / "Rescan Phone" actions.
+ */
+class extends="coldbox.system.EventHandler" {
+
+	property name="database" inject="Database";
+
+	function index( event, rc, prc ){
+		prc.stats = database.stats();
+		event.setView( "dashboard/index" );
+	}
+
+}

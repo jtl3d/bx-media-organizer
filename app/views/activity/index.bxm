@@ -1,0 +1,9 @@
+<bx:output>
+<div class="container-lg py-4">
+	<h1 class="h3 mb-1">Activity Log</h1>
+	<p class="text-muted">Recent scans, deletes, and transfers.</p>
+	<div class="alert alert-secondary mt-3">
+		This view is built in <strong>Phase 5</strong>.
+	</div>
+</div>
+</bx:output>
