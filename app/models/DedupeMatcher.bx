@@ -1,0 +1,44 @@
+/**
+ * DedupeMatcher
+ * -------------
+ * The pure size-collision / hash-match logic at the heart of the dedupe
+ * algorithm, factored out of PhoneScanner so it can be unit-tested.
+ *
+ * A phone file is only ever downloaded + hashed when its size collides with
+ * at least one PC file; the SHA1 then confirms (or rejects) the duplicate.
+ *
+ * @singleton
+ */
+class {
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * The PC files (array of { path, sha1 }) that share a given byte size.
+	 *
+	 * @sizeIndex struct keyed by size-as-string -> array of { path, sha1 }
+	 * @size      the phone file's size
+	 */
+	array function candidatesFor( required struct sizeIndex, required numeric size ){
+		var key = toString( arguments.size );
+		return arguments.sizeIndex.keyExists( key ) ? arguments.sizeIndex[ key ] : [];
+	}
+
+	/** True if at least one PC file shares this size (a download is warranted). */
+	boolean function hasSizeCollision( required struct sizeIndex, required numeric size ){
+		return candidatesFor( arguments.sizeIndex, arguments.size ).len() > 0;
+	}
+
+	/** True if `sha1` equals the hash of any candidate { path, sha1 } struct. */
+	boolean function sha1Matches( required array candidates, required string sha1 ){
+		for ( var candidate in arguments.candidates ){
+			if ( candidate.sha1 == arguments.sha1 ){
+				return true;
+			}
+		}
+		return false;
+	}
+
+}

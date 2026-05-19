@@ -95,7 +95,7 @@ class {
 			var mtime = fileObj.lastModified();
 			var cached = existing.keyExists( path ) ? existing[ path ] : nullValue();
 
-			if ( !isNull( cached ) && cached.size == size && abs( cached.mtime - mtime ) < 1000 ){
+			if ( !isNull( cached ) && isUnchanged( cached, size, mtime ) ){
 				counts.unchanged++;
 			} else {
 				try {
@@ -155,6 +155,20 @@ class {
 			"message" : "Indexed #counts.hashed# file(s), #counts.unchanged# cached, #counts.removed# removed",
 			"extra"   : duplicate( counts )
 		} );
+	}
+
+	/**
+	 * The SQLite cache hit/miss decision: a file is "unchanged" (cache hit,
+	 * skip re-hashing) when its size matches the cached row and its mtime is
+	 * within one second of the cached mtime. Pure — unit-tested in Phase 5.
+	 *
+	 * @cached the cached row { size, mtime }
+	 * @size   the file's current size
+	 * @mtime  the file's current modified time (epoch ms)
+	 */
+	boolean function isUnchanged( required struct cached, required numeric size, required numeric mtime ){
+		return arguments.cached.size == arguments.size
+			&& abs( arguments.cached.mtime - arguments.mtime ) < 1000;
 	}
 
 }

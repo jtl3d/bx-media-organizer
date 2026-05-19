@@ -30,6 +30,7 @@ class {
 	property name="jobManager"      inject="JobManager";
 	property name="mediaExtensions" inject="MediaExtensions";
 	property name="hasher"          inject="Hasher";
+	property name="dedupeMatcher"   inject="DedupeMatcher";
 	property name="wirebox"         inject="wirebox";
 
 	function init(){
@@ -148,8 +149,7 @@ class {
 
 			var pf  = phoneFiles[ i ];
 			seen[ pf.path ] = true;
-			var sizeKey    = toString( pf.size );
-			var candidates = sizeIndex.keyExists( sizeKey ) ? sizeIndex[ sizeKey ] : [];
+			var candidates = dedupeMatcher.candidatesFor( sizeIndex, pf.size );
 			var status = "unique";
 			var sha1   = "";
 
@@ -175,7 +175,7 @@ class {
 
 					if ( !len( sha1 ) ){
 						status = "error";
-					} else if ( sha1MatchesCandidate( sha1, candidates ) ){
+					} else if ( dedupeMatcher.sha1Matches( candidates, sha1 ) ){
 						status = "duplicate";
 						counts.duplicate++;
 					} else {
@@ -247,15 +247,6 @@ class {
 			cache[ r.path ] = { "size" : r.size, "sha1" : r.sha1 };
 		}
 		return cache;
-	}
-
-	private boolean function sha1MatchesCandidate( required string sha1, required array candidates ){
-		for ( var c in arguments.candidates ){
-			if ( c.sha1 == arguments.sha1 ){
-				return true;
-			}
-		}
-		return false;
 	}
 
 	private void function upsertPhoneFile( required struct pf, required string sha1, required string status ){

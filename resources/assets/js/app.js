@@ -15,6 +15,7 @@ import dashboard from "./components/dashboard.js";
 import settings from "./components/settings.js";
 import duplicates from "./components/duplicates.js";
 import transfer from "./components/transfer.js";
+import activity from "./components/activity.js";
 
 // Initialize Alpine.js stores & components
 document.addEventListener( "alpine:init", () => {
@@ -23,6 +24,7 @@ document.addEventListener( "alpine:init", () => {
     Alpine.data( "settings", settings );
     Alpine.data( "duplicates", duplicates );
     Alpine.data( "transfer", transfer );
+    Alpine.data( "activity", activity );
 } );
 
 // Start Alpine.js

@@ -66,9 +66,9 @@ function postMake( forgeConfig, makeResults ) {
 
 module.exports = {
 	packagerConfig: {
-		name        : "ColdBox Desktop",
-		appId       : "io.coldbox.starter",
-		executableName: 'coldbox-starter-electron',
+		name        : "BX Media Organizer",
+		appId       : "io.bxmediaorganizer.app",
+		executableName: 'bx-media-organizer',
 		/**
 		 * CRITICAL: Must remain false.
 		 * BoxLang.js spawns runtime/bin/boxlang-miniserver as a real filesystem
@@ -144,9 +144,9 @@ module.exports = {
 			name   : "@electron-forge/maker-squirrel",
 			config : {
 				// NuGet package name — no spaces allowed
-				name            : "BoxLangStarterDesktop",
+				name            : "BXMediaOrganizer",
 				// User-facing installer name matches productName
-				setupExe        : "BoxLang Starter Desktop Setup.exe",
+				setupExe        : "BX Media Organizer Setup.exe",
 				setupIcon       : "./public/includes/icon.ico",
 				// Code signing — supply via env vars in CI; omit for unsigned dev builds
 				certificateFile     : process.env.WIN_CERT_FILE || undefined,

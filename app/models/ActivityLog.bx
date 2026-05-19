@@ -1,0 +1,89 @@
+/**
+ * ActivityLog
+ * -----------
+ * Records completed operations (scans, deletes, transfers) to a rolling
+ * JSON-lines log file in the user-data directory, and reads them back for
+ * the Activity view. The file is capped at MAX_LINES (oldest dropped).
+ *
+ * @singleton
+ */
+class {
+
+	property name="appContext" inject="AppContext";
+
+	/** Max entries kept in the rolling log file. */
+	variables.MAX_LINES = 1000;
+
+	function init(){
+		return this;
+	}
+
+	/** Absolute path to the rolling activity log. */
+	string function logFile(){
+		return appContext.logsDir() & "/activity.log";
+	}
+
+	/**
+	 * Append one activity entry. `entry` may carry type/label/status/message;
+	 * a timestamp is added automatically.
+	 */
+	void function record( required struct entry ){
+		var line = {
+			"time"    : dateTimeFormat( now(), "yyyy-MM-dd'T'HH:mm:ss" ),
+			"type"    : arguments.entry.type    ?: "",
+			"label"   : arguments.entry.label   ?: "",
+			"status"  : arguments.entry.status  ?: "",
+			"message" : arguments.entry.message ?: ""
+		};
+		lock name="bxmo-activity" type="exclusive" timeout="5" {
+			fileAppend( logFile(), jsonSerialize( data = line ) & char( 10 ) );
+			rotateIfNeeded();
+		}
+	}
+
+	/**
+	 * The most recent entries, newest first.
+	 */
+	array function recent( numeric limit = 200 ){
+		var path = logFile();
+		if ( !fileExists( path ) ){
+			return [];
+		}
+
+		var lines = [];
+		lock name="bxmo-activity" type="readonly" timeout="5" {
+			lines = listToArray( fileRead( path ), char( 10 ) );
+		}
+
+		var entries = [];
+		var start = max( 1, lines.len() - arguments.limit + 1 );
+		for ( var i = lines.len(); i >= start; i-- ){
+			var ln = trim( lines[ i ] );
+			if ( len( ln ) && isJSON( ln ) ){
+				entries.append( jsonDeserialize( ln ) );
+			}
+		}
+		return entries;
+	}
+
+	/**
+	 * ------------------------------------------------------------------
+	 * Internals
+	 * ------------------------------------------------------------------
+	 */
+
+	/** Trim the log file to the most recent MAX_LINES entries. */
+	private void function rotateIfNeeded(){
+		var path  = logFile();
+		var lines = listToArray( fileRead( path ), char( 10 ) );
+		if ( lines.len() <= variables.MAX_LINES ){
+			return;
+		}
+		var keep = [];
+		for ( var i = lines.len() - variables.MAX_LINES + 1; i <= lines.len(); i++ ){
+			keep.append( lines[ i ] );
+		}
+		fileWrite( path, arrayToList( keep, char( 10 ) ) & char( 10 ) );
+	}
+
+}

@@ -1,0 +1,59 @@
+/**
+ * Unit tests for TransferPath — the EXIF-date-based transfer path resolver.
+ */
+class extends="coldbox.system.testing.BaseTestCase" appMapping="/app" {
+
+	function beforeAll(){
+		super.beforeAll();
+		variables.tp = getInstance( "TransferPath" );
+	}
+
+	function afterAll(){
+		super.afterAll();
+	}
+
+	function run(){
+
+		describe( "TransferPath date resolution", () => {
+
+			it( "parses an EXIF datetime string", () => {
+				var d = tp.parseExifDate( "2023:07:14 10:30:45" );
+				expect( isDate( d ) ).toBeTrue();
+				expect( year( d ) ).toBe( 2023 );
+				expect( month( d ) ).toBe( 7 );
+				expect( day( d ) ).toBe( 14 );
+			} );
+
+			it( "returns empty for an unparseable EXIF string", () => {
+				expect( tp.parseExifDate( "not-a-date" ) ).toBe( "" );
+			} );
+
+			it( "prefers the EXIF capture date over the FTP modified time", () => {
+				var d = tp.chooseDate( { "DateTimeOriginal" : "2020:01:02 09:00:00" }, "2024-05-05T00:00:00" );
+				expect( year( d ) ).toBe( 2020 );
+			} );
+
+			it( "falls back to the FTP modified time when there is no EXIF", () => {
+				var d = tp.chooseDate( {}, "2024-05-05T12:00:00" );
+				expect( year( d ) ).toBe( 2024 );
+				expect( month( d ) ).toBe( 5 );
+			} );
+
+			it( "returns empty when neither EXIF nor mtime is available", () => {
+				expect( tp.chooseDate( {}, "" ) ).toBe( "" );
+			} );
+		} );
+
+		describe( "TransferPath folder naming", () => {
+
+			it( "builds a YYYY/MM folder name", () => {
+				expect( tp.monthFolderName( createDate( 2023, 7, 14 ) ) ).toBe( "2023/07" );
+			} );
+
+			it( "zero-pads single-digit months", () => {
+				expect( tp.monthFolderName( createDate( 2024, 3, 1 ) ) ).toBe( "2024/03" );
+			} );
+		} );
+	}
+
+}

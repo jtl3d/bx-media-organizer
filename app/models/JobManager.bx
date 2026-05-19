@@ -23,6 +23,8 @@
  */
 class {
 
+	property name="activityLog" inject="ActivityLog";
+
 	/** Max log lines kept per job (ring-buffer style). */
 	variables.MAX_LOG_LINES = 300;
 
@@ -209,6 +211,21 @@ class {
 		var job        = application.bxmoJobs[ arguments.jobId ];
 		job.status     = arguments.status;
 		job.finishedAt = nowIso();
+
+		// Record completed real operations to the activity log (skip the demo job).
+		// Activity logging must never be able to fail the job itself.
+		if ( job.type != "demo" ){
+			try {
+				activityLog.record( {
+					"type"    : job.type,
+					"label"   : job.label,
+					"status"  : arguments.status,
+					"message" : job.progress.keyExists( "message" ) ? job.progress.message : ""
+				} );
+			} catch ( any e ){
+				// swallow — a logging failure should not break the operation
+			}
+		}
 	}
 
 	private string function nowIso(){

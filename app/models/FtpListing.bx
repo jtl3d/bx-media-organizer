@@ -43,9 +43,9 @@ class {
 		var facts    = {};
 
 		for ( var part in listToArray( factsStr, ";" ) ){
-			var eq = find( "=", part );
-			if ( eq > 0 ){
-				facts[ lCase( left( part, eq - 1 ) ) ] = mid( part, eq + 1 );
+			var sep = find( "=", part );
+			if ( sep > 0 ){
+				facts[ lCase( left( part, sep - 1 ) ) ] = mid( part, sep + 1 );
 			}
 		}
 

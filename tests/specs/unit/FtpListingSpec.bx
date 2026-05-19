@@ -1,0 +1,67 @@
+/**
+ * Unit tests for FtpListing — the MLSD and LIST directory-listing parsers.
+ */
+class extends="coldbox.system.testing.BaseTestCase" appMapping="/app" {
+
+	function beforeAll(){
+		super.beforeAll();
+		variables.parser = getInstance( "FtpListing" );
+	}
+
+	function afterAll(){
+		super.afterAll();
+	}
+
+	function run(){
+
+		describe( "FtpListing MLSD parser", () => {
+
+			it( "parses a standard MLSD file line", () => {
+				var r = parser.parseMlsdLine( "type=file;size=12345;modify=20230714103000; IMG_0001.jpg" );
+				expect( r.ok ).toBeTrue();
+				expect( r.name ).toBe( "IMG_0001.jpg" );
+				expect( r.type ).toBe( "file" );
+				expect( r.size ).toBe( 12345 );
+			} );
+
+			it( "parses an MLSD directory line", () => {
+				var r = parser.parseMlsdLine( "type=dir;modify=20230101000000; Camera" );
+				expect( r.ok ).toBeTrue();
+				expect( r.type ).toBe( "dir" );
+				expect( r.name ).toBe( "Camera" );
+			} );
+
+			it( "keeps spaces in the filename", () => {
+				var r = parser.parseMlsdLine( "type=file;size=10; my holiday photo.jpg" );
+				expect( r.name ).toBe( "my holiday photo.jpg" );
+			} );
+
+			it( "rejects a line with no facts/name separator", () => {
+				expect( parser.parseMlsdLine( "type=file;size=10" ).ok ).toBeFalse();
+			} );
+		} );
+
+		describe( "FtpListing LIST parser", () => {
+
+			it( "parses a Unix `ls -l` file line", () => {
+				var r = parser.parseListLine( "-rw-r--r--   1 user group   54321 Jul 14 10:30 IMG_0002.jpg" );
+				expect( r.ok ).toBeTrue();
+				expect( r.type ).toBe( "file" );
+				expect( r.size ).toBe( 54321 );
+				expect( r.name ).toBe( "IMG_0002.jpg" );
+			} );
+
+			it( "parses a Unix `ls -l` directory line", () => {
+				var r = parser.parseListLine( "drwxr-xr-x   2 user group    4096 Jan 01 00:00 Camera" );
+				expect( r.ok ).toBeTrue();
+				expect( r.type ).toBe( "dir" );
+				expect( r.name ).toBe( "Camera" );
+			} );
+
+			it( "rejects a non-listing line such as `total 48`", () => {
+				expect( parser.parseListLine( "total 48" ).ok ).toBeFalse();
+			} );
+		} );
+	}
+
+}

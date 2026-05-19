@@ -1,28 +1,26 @@
 {
   "resources/assets/js/app.js": {
-    "file": "js/app-SFFcSVnl.js",
+    "file": "js/app-DgZ0wCLy.js",
     "name": "app",
     "src": "resources/assets/js/app.js",
     "isEntry": true,
     "css": [
-      "css/styles-BFWn2xae.css"
+      "css/styles-BRYdLyx3.css"
     ]
   },
   "resources/assets/scss/app.scss": {
-    "file": "css/styles-BFWn2xae.css",
+    "file": "css/styles-BRYdLyx3.css",
     "src": "resources/assets/scss/app.scss",
     "isEntry": true,
     "names": [
-      "styles.css",
-      "theme.css"
+      "styles.css"
     ]
   },
   "resources/assets/scss/boxlang-theme.scss": {
-    "file": "css/styles-BFWn2xae.css",
-    "src": "resources/assets/scss/app.scss",
+    "file": "css/theme-BFWn2xae.css",
+    "src": "resources/assets/scss/boxlang-theme.scss",
     "isEntry": true,
     "names": [
-      "styles.css",
       "theme.css"
     ]
   }

@@ -1,483 +1,215 @@
-<p align="center">
-	<img src="https://www.ortussolutions.com/__media/coldbox-185-logo.png">
-	<br>
-	<img src="https://www.ortussolutions.com/__media/wirebox-185.png" height="125">
-	<img src="https://www.ortussolutions.com/__media/cachebox-185.png" height="125" >
-	<img src="https://www.ortussolutions.com/__media/logbox-185.png"  height="125">
-</p>
-
-<p align="center">
-	<a href="https://github.com/ColdBox/coldbox-platform/actions/workflows/snapshot.yml"><img src="https://github.com/ColdBox/coldbox-platform/actions/workflows/snapshot.yml/badge.svg" alt="ColdBox Snapshots" /></a>
-	<a href="https://forgebox.io/view/coldbox"><img src="https://forgebox.io/api/v1/entry/coldbox/badges/downloads" alt="Total Downloads" /></a>
-	<a href="https://forgebox.io/view/coldbox"><img src="https://forgebox.io/api/v1/entry/coldbox/badges/version" alt="Latest Stable Version" /></a>
-	<a href="https://forgebox.io/view/coldbox"><img src="https://img.shields.io/badge/License-Apache2-brightgreen" alt="Apache2 License" /></a>
-</p>
-
-<p align="center">
-	Copyright Since 2005 ColdBox Platform by Luis Majano and Ortus Solutions, Corp
-	<br>
-	<a href="https://www.coldbox.org">www.coldbox.org</a> |
-	<a href="https://www.ortussolutions.com">www.ortussolutions.com</a>
-</p>
-
-----
-
-# ⚡ ColdBox BoxLang Desktop App Template
-
-Production-ready desktop application template built with ColdBox, BoxLang MiniServer, Electron, Vite, Alpine.js, and Bootstrap.
-
-This template gives you a full desktop shell around a local BoxLang web application. Electron owns the native desktop lifecycle, while BoxLang MiniServer serves the app locally and the BrowserWindow loads it like a native desktop experience.
-
-## What This Template Gives You
-
-- ColdBox application structure inside a desktop runtime
-- Electron shell with window lifecycle, menu, tray, and shortcuts
-- Local BoxLang MiniServer process managed by Electron
-- Vite build pipeline for JS and SCSS assets
-- Electron Forge packaging for macOS, Windows, and Linux
-- Packaged MiniServer runtime under `runtime/bin` and `runtime/lib`
-- Development and production runtime config split via `.boxlang-dev.json` and `.boxlang.json`
-
-## Project Structure
-
-```text
-app/
-  config/
-  electron/
-  handlers/
-  interceptors/
-  layouts/
-  models/          (includes ViteHelper.bx)
-  modules/
-  views/
-
-public/
-  Application.bx
-  index.bxm
-  includes/
-
-resources/
-  assets/
-    fonts/
-    js/
-    scss/
-
-runtime/
-  Package.bx
-  VERSION
-  bin/
-  lib/
-  modules/
-
-miniserver.json
-forge.config.cjs
-vite.config.mjs
-```
-
-## Architecture
-
-### Runtime Model
-
-1. Electron starts from `app/electron/Main.js`
-2. `Main.js` wires the desktop modules
-3. `app/electron/BoxLang.js` starts BoxLang MiniServer using `miniserver.json`
-4. MiniServer loads the ColdBox app from `public/`
-5. Electron waits for the local URL to become ready, then loads it in a `BrowserWindow`
-
-### Main Files
-
-- `app/electron/Main.js`: Electron bootstrap and module wiring
-- `app/electron/BoxLang.js`: MiniServer process management, readiness checks, restart strategy
-- `app/electron/AppMenu.js`: app menu
-- `app/electron/TrayMenu.js`: tray integration
-- `app/electron/Shortcuts.js`: global keyboard shortcuts
-- `app/config/Coldbox.bx`: ColdBox configuration
-- `app/config/Router.bx`: routes
-- `public/Application.bx`: web-facing bootstrap
-- `public/index.bxm`: default entry point
-- `miniserver.json`: MiniServer host, port, web root, and dev runtime config
-- `runtime/Package.bx`: MiniServer runtime packager
-- `vite.config.mjs`: frontend asset build config
-- `forge.config.cjs`: Electron Forge packaging config
-
-## Requirements
-
-- BoxLang OS runtime
-- CommandBox
-- Node.js
-- Java 21+
-
-Important: This template packages the BoxLang MiniServer runtime, but it does not package a JRE/JDK. Java 21+ must already be available on the host machine.
-
-## Quick Start
-
-### Install Dependencies
-
-```bash
-box install
-npm install
-```
-
-### Run in Development
-
-```bash
-npm run dev
-```
-
-This starts Vite and then launches Electron once the dev server is available.
-
-## Build & Package
-
-### Vite Build
-
-Builds frontend assets and outputs them to `public/includes/resources/`:
-
-```bash
-npm run build
-```
-
-### Start Production Build
-
-Runs the built application without development mode:
-
-```bash
-npm run prod
-```
-
-### Generate Icons
-
-Generates platform-specific icon files from the PNG source iconset:
-
-```bash
-npm run generate:icons
-```
-
-This creates:
-- `public/includes/icon.icns` - macOS
-- `public/includes/icon.ico` - Windows
-- `public/includes/icon.png` - Generic fallback
-
-### Package Application
-
-Packages the application as a distributable for your platform:
-
-```bash
-# Current platform
-npm run package
-
-# Specific platform
-npm run package:mac
-npm run package:win
-npm run package:linux
-
-# Full packaging (downloads MiniServer runtime first)
-npm run package:full
-```
-
-### Package MiniServer Runtime
-
-Downloads and extracts the BoxLang MiniServer runtime into `runtime/bin/` and `runtime/lib/`:
-
-```bash
-npm run package:miniserver
-```
-
-The version is controlled by `.bvmrc`.
-
-## Electron Forge
-
-This template uses **Electron Forge** for building and packaging desktop applications.
-
-### Platform-Specific Outputs
-
-**macOS (`npm run package:mac`)**
-- Output: `dist/Electron/` directory
-- Files: `ColdBox-BoxLang-Desktop-x.x.x-arm64.dmg`, `.zip`
-- Code signing: Requires `CSC_*` or `APPLE_*` environment variables
-
-**Windows (`npm run package:win`)**
-- Output: `dist/Electron/` directory
-- Files: NSIS installer `.exe`, `.msi`, `.zip` (Squirrel.Windows)
-- Icon: Reads from `public/includes/icon.ico` (generated by `npm run generate:icons`)
-- Requires: Node.js 20 LTS (cross-zip dependency compatibility)
-
-**Linux (`npm run package:linux`)**
-- Output: `dist/Electron/` directory
-- Files: `.deb`, `.rpm`, `.flatpak`, `.zip`
-- Icon: Uses `public/includes/icon.png`
-
-### Configuration
-
-`forge.config.cjs` controls all packaging behavior:
-
-- `asar`: **Always false** (MiniServer must be spawned as a real filesystem executable)
-- `icon`: Resolves to `public/includes/icon` (Forge appends platform-specific extensions)
-- `makers`: Array of active makers (dmg, zip for macOS; squirrel, zip for Windows; deb, rpm, flatpak for Linux)
-- `postMake`: Hook that copies unsigned-build helper scripts into ZIP artifacts
-
-### Icon Resolution
-
-Forge resolves icon filenames by appending platform-specific extensions:
-
-| Platform | Icon File              | Required | Generated by          |
-|----------|------------------------|----------|------------------------|
-| macOS    | public/includes/icon.icns | Yes   | npm run generate:icons |
-| Windows  | public/includes/icon.ico  | Yes   | npm run generate:icons |
-| Linux    | public/includes/icon.png  | No    | Included in repo       |
-
-**Missing icons will cause build failures on the target platform.**
-
-## Icons
-
-Icons are stored in `public/includes/icon.iconset/`:
-
-```text
-public/includes/
-└── icon.iconset/
-    ├── icon_16x16.png
-    ├── icon_32x32.png
-    ├── icon_64x64.png
-    ├── icon_128x128.png
-    ├── icon_256x256.png
-    ├── icon_512x512.png
-    └── icon_1024x1024.png
-```
-
-Run `npm run generate:icons` to create:
-- `public/includes/icon.icns` (macOS)
-- `public/includes/icon.ico` (Windows)
-
-These generated files **should be committed** to your repository to ensure faster CI builds and consistent packaging.
-
-## Configuration
-
-### MiniServer Configuration
-
-**`miniserver.json`**
-
-Controls the local development server:
-
-```json
-{
-  "app": {
-    "name": "ColdBox BoxLang Desktop",
-    "logdir": "./logs"
-  },
-  "server": {
-    "port": 59700,
-    "host": "127.0.0.1",
-    "webroot": "./public"
-  },
-  "warmupUrl": "http://127.0.0.1:59700/",
-  "healthCheckUrl": "http://127.0.0.1:59700/health"
-}
-```
-
-### Runtime Configuration
-
-**`.boxlang-dev.json`**
-
-Development-only overrides (loaded by `miniserver.json`):
-
-```json
-{
-  "boxlang": {
-    "compiler": {
-      "nullChecking": true
-    },
-    "runtime": {
-      "allowImplicitStructKeyAccess": true
-    }
-  }
-}
-```
-
-**`.boxlang.json`**
-
-Production configuration (used in packaged builds):
-
-```json
-{
-  "boxlang": {
-    "compiler": {
-      "nullChecking": false
-    }
-  }
-}
-```
-
-## Frontend Assets
-
-The Vite pipeline compiles assets to `public/includes/resources/`:
-
-```text
-resources/
-└── assets/
-    ├── fonts/           → public/includes/resources/fonts/
-    ├── js/
-    │   └── app.js       → public/includes/resources/app-[hash].js
-    └── scss/
-        └── app.scss     → public/includes/resources/app-[hash].css
-```
-
-### In Your Views
-
-Use the `ViteHelper` to load assets automatically:
-
-```xml
-<!-- app/layouts/Main.bxm -->
-<head>
-    #viteHelper.asset( "resources/assets/js/app.js" )#
-    #viteHelper.asset( "resources/assets/scss/app.scss" )#
-</head>
-```
-
-The helper automatically:
-- **Development**: Loads from Vite dev server (HMR enabled)
-- **Production**: Loads compiled & hashed assets from `public/includes/resources/`
-
-## Development Scripts
-
-### Key npm Scripts
-
-```bash
-npm run dev              # Start Vite dev server + Electron (development)
-npm run build           # Build Vite assets for production
-npm run start           # Start Electron only (assumes Vite already running)
-npm run prod            # Production build + production runtime config
-npm run package         # Package current platform (create installers/DMG)
-npm run package:mac     # Package macOS DMG + ZIP
-npm run package:win     # Package Windows installer + ZIP
-npm run package:linux   # Package Linux deb/rpm/flatpak + ZIP
-npm run package:full    # Download MiniServer runtime + package current platform
-npm run generate:icons  # Generate platform-specific icon files
-```
-
-### Development Workflow
-
-```bash
-# Terminal 1: Start development
-npm run dev
-
-# This starts:
-# 1. Vite dev server at http://127.0.0.1:3000
-# 2. BoxLang MiniServer at http://127.0.0.1:59700
-# 3. Electron window loading http://127.0.0.1:59700
-
-# Edit your .bxm templates or .bx handlers → immediate reload
-# Edit your JS/SCSS in resources/assets/ → HMR updates in window
-```
-
-### Production Build Workflow
-
-```bash
-# Build Vite assets
-npm run build
-
-# Test production build locally
-npm run prod
-
-# Package for distribution
-npm run package:full    # If MiniServer runtime needs re-downloading
-npm run package        # If MiniServer runtime already packaged
-```
-
-## Troubleshooting
-
-### MiniServer Fails to Start
-
-**Symptom**: Electron window is blank or shows "Connection refused"
-
-**Likely Causes**:
-- Java 21+ not installed: `java --version`
-- Port 59700 already in use: `lsof -i :59700`
-- BoxLang runtime not packaged: `npm run package:miniserver`
-
-**Solutions**:
-```bash
-# Verify Java is installed
-java --version
-
-# Kill process on port 59700
-lsof -i :59700 | grep LISTEN | awk '{print $2}' | xargs kill -9
-
-# Re-package MiniServer runtime
-npm run package:miniserver
-
-# Restart development
-npm run dev
-```
-
-### Permission Denied on macOS/Linux
-
-**Symptom**: `runtime/bin/boxlang-miniserver: Permission denied`
-
-**Solution**:
-```bash
-chmod +x runtime/bin/boxlang-miniserver
-npm run dev
-```
-
-### Icon Error on Windows
-
-**Symptom**: "Fatal error: Unable to set icon" during `npm run package:win`
-
-**Cause**: `public/includes/icon.ico` missing
-
-**Solution**:
-```bash
-npm run generate:icons
-npm run package:win
-```
-
-### Asset 404 in Development
-
-**Symptom**: CSS/JS not loading in dev-mode window
-
-**Likely Causes**:
-- Vite dev server not started (verify port 3000)
-- ViteHelper not loading assets correctly
-- publicDir setting disabled in vite.config.mjs
-
-**Solutions**:
-```bash
-# Ensure both servers are running
-npm run dev
-
-# In a separate terminal, verify Vite server
-curl http://127.0.0.1:3000
-
-# Check ViteHelper.bx is loaded in your layout
-grep -r "include.*ViteHelper" app/
-```
-
-### Node.js Version Issues
-
-**Symptom**: Windows build fails with "fs.rmdir recursive not supported"
-
-**Cause**: cross-zip (Forge dependency) requires Node.js 20 LTS; Node 22+ removed fs.rmdir
-
-**Solution**:
-```bash
-# Use Node 20 LTS
-nvm use 20
-npm run package:win
-```
-
-## Learning Resources
-
-- [ColdBox Documentation](https://coldbox.ortusbooks.com/)
-- [BoxLang Documentation](https://boxlang.ortusbooks.com/)
-- [Electron Documentation](https://www.electronjs.org/docs)
-- [Electron Forge Documentation](https://www.electronforge.io/)
-- [Vite Documentation](https://vitejs.dev/)
+# BX Media Organizer
+
+A Windows desktop app that finds the photos and videos on your Android phone
+that you **already have on your PC**, so you can safely delete them from the
+phone — and copies the ones you *don't* have across.
+
+It talks to the phone over an FTP server app on the same Wi-Fi network, hashes
+files with SHA-1 to confirm true duplicates (never just by name or size), and
+keeps a local SQLite index so re-runs are fast.
+
+Built with **BoxLang + ColdBox** (the application server), **Electron** (the
+desktop shell), and **Alpine.js + Bootstrap** (the UI). It is a self-contained
+port of the `phone_pc_dedupe.py` prototype — no Python required.
 
 ---
 
-<div align="center">
-  Made with ❤️ by <a href="https://www.ortussolutions.com">Ortus Solutions, Corp</a>
+## How it works
 
-  <sub>
-    THE DAILY BREAD 🍞 Give us our daily bread and forgive us our digital sins, as we forgive those who code against us.
-  </sub>
-</div>
+1. **Rescan PC** — walks your configured PC folders, computes a SHA-1 for every
+   photo/video, and stores `(path, size, mtime, sha1)` in a local SQLite
+   database. Re-runs only re-hash files whose size or mtime changed.
+2. **Rescan Phone** — walks the phone over FTP. For every phone file whose size
+   matches at least one PC file, it streams the file down once, computes its
+   SHA-1, and compares. Phone files whose size matches nothing are never
+   downloaded. Phone hashes are cached too.
+3. **Duplicates** — phone files confirmed (by hash) to already be on the PC.
+   Delete them from the phone, or mark them "keep on phone".
+4. **Transfer** — phone files unique to the phone. Copy them to the PC, filed
+   into `YYYY/MM` folders by capture date. Transferring never deletes anything
+   from the phone.
+
+---
+
+## Prerequisites
+
+| Requirement | Notes |
+|---|---|
+| **Windows 10/11** | The app targets Windows. |
+| **Node.js 20 LTS** | For the Electron toolchain. *Packaging the Windows installer requires Node 20* — a `cross-zip` dependency breaks on Node 22+. |
+| **Java 21+** | The BoxLang MiniServer needs it. This project uses a **project-local JDK** at `./.jdk21` (see Setup) so nothing is installed system-wide. |
+| **CommandBox** | Installs the BoxLang/ColdBox dependencies. |
+| An **FTP server app on the phone** | e.g. *Primitive FTPd* or *WiFi FTP Server* (Play Store / F-Droid). |
+
+## Setup
+
+```bash
+# 1. Install ColdBox / TestBox / the bx-sqlite & bx-image modules
+box install
+
+# 2. Install the Electron toolchain
+npm install
+
+# 3. Provide a project-local JDK 21 (not committed — see .gitignore)
+#    Download the Temurin JDK 21 .zip for Windows x64 and extract it so that
+#    java.exe lives at ./.jdk21/bin/java.exe
+#    https://adoptium.net/temurin/releases/?version=21
+
+# 4. Provide the BoxLang MiniServer runtime under ./runtime
+#    (downloads the version pinned in .bvmrc into runtime/bin + runtime/lib)
+npm run package:miniserver
+```
+
+`.jdk21/`, `runtime/bin`, `runtime/lib` and `node_modules/` are intentionally
+**not** committed; the steps above recreate them.
+
+## Run in development
+
+```bash
+npm run dev
+```
+
+This starts Vite, the BoxLang MiniServer, and the Electron window. Edit
+`.bx`/`.bxm` files for an immediate reload; edit `resources/assets/**` for hot
+module replacement.
+
+## Package a Windows installer
+
+The app is packaged with **Electron Forge**.
+
+```bash
+npm run package:win
+```
+
+This builds the Vite assets and produces, under `dist/electron/`:
+
+- a **Squirrel `.exe`** installer (`BX Media Organizer Setup.exe`)
+- a `.zip` archive
+
+The packaged app bundles the BoxLang MiniServer runtime *and* the project-local
+JDK (`./.jdk21`), so the installed app is self-contained and needs nothing
+pre-installed on the target machine.
+
+> **Use Node 20 LTS to package.** Electron Forge's `cross-zip` dependency fails
+> on Node 22+. `nvm use 20` before `npm run package:win`.
+
+## Running the tests
+
+The BoxLang services have TestBox unit specs (MLSD/LIST parsers, the
+size-collision matcher, the SQLite cache hit/miss logic, and the EXIF transfer
+path resolver). With the dev server running:
+
+```
+http://127.0.0.1:59700/tests/runner.bxm
+```
+
+---
+
+# User guide
+
+### What you need
+
+- Your PC and phone on the **same Wi-Fi network** (not guest Wi-Fi). It will
+  not work over cellular.
+- An **FTP server app running on the phone**. Open it and start the server — it
+  shows a host/IP, port, and username/password. Leave it running.
+
+### 1. Settings
+
+Open the **Settings** page and fill in:
+
+- **Phone FTP server** — host/IP, port, username, password, exactly as the
+  phone's FTP app displays them. The password is stored in the Windows
+  credential store (via Electron `safeStorage`) — never in plain text.
+- **Phone folders to scan** — e.g. `/storage/emulated/0/DCIM/Camera`. Add more
+  for Screenshots, WhatsApp, Movies, etc. If a path is rejected, some FTP apps
+  chroot to `/storage/emulated/0` — try `/DCIM/Camera` instead.
+- **PC folders to scan** — every folder where phone media might already live:
+  your Pictures folder, OneDrive, old backup folders. Use the folder picker.
+- **Transfer destination** — where unique phone files get copied.
+- **Max file size to hash** — optionally skip huge videos during phone hashing.
+
+### 2. Rescan PC
+
+On the **Dashboard**, click **Rescan PC**. The first run hashes every
+photo/video (roughly ~10 minutes per 100 GB); later runs are much faster
+because unchanged files are skipped. Progress streams live and the scan is
+cancellable — cancelling leaves the index consistent.
+
+### 3. Rescan Phone
+
+Click **Rescan Phone**. It walks the phone over FTP and, for each file whose
+size matches something on the PC, downloads it once to verify by hash. Files
+with no size match are never downloaded. A dropped connection is retried once.
+
+### 4. Duplicates
+
+The **Duplicates** view lists phone files confirmed to be on your PC. Sort and
+filter, tick the ones you want, then:
+
+- **Delete from phone** — shows a confirmation with the count and total size,
+  then deletes each over FTP.
+- **Keep on phone** — adds them to an ignore list so they stop showing here.
+
+Matched PC paths are clickable to reveal the file in Explorer.
+
+### 5. Transfer
+
+The **Transfer** view lists phone files with no PC match. Select and
+**Transfer to PC** — each is downloaded into `<destination>/YYYY/MM/` by EXIF
+capture date (or the file's modified time if there is no EXIF). After a
+successful transfer the file is added to the PC index and moves to the
+Duplicates view. **Transferring never deletes from the phone** — deletion is
+always a separate, explicit action.
+
+### 6. Activity Log
+
+The **Activity Log** shows recent scans, deletes, and transfers, and is
+persisted to a rolling log file in the app's user-data directory.
+
+## Troubleshooting
+
+**"Cannot reach FTP server" / timeouts** — the phone's FTP server isn't
+running, the IP/port is wrong, or the PC and phone are on different networks.
+Confirm the URL the phone app shows; try connecting with a regular FTP client
+(FileZilla, WinSCP) first.
+
+**FTP error 550 (permission denied)** — some FTP apps chroot to
+`/storage/emulated/0`. Use phone roots like `/DCIM/Camera` instead of
+`/storage/emulated/0/DCIM/Camera`.
+
+**MLSD vs LIST** — harmless. The app detects MLSD support and falls back to
+parsing `LIST` output, which works on virtually all servers.
+
+**Filenames with unusual characters** — the app negotiates UTF-8; some servers
+ignore it. Hash comparison is path-independent, so duplicate detection still
+works correctly.
+
+**Re-runs are as slow as the first** — the SQLite cache makes re-runs fast;
+make sure the app's user-data directory is writable.
+
+## What this does NOT do
+
+- It does not find *near*-duplicates (resized/recompressed copies) — only exact,
+  hash-identical files.
+- It does not upload anything to the cloud.
+
+---
+
+## Project layout
+
+```
+app/
+  config/        ColdBox configuration & routes
+  electron/      Electron main process, preload bridge, MiniServer lifecycle
+  handlers/      ColdBox handlers (Api = JSON endpoints; page handlers)
+  models/        BoxLang services (Database, scanners, FTP client, jobs, …)
+  views/         .bxm view templates
+lib/java/        Apache Commons Net (FTP) — committed
+runtime/         BoxLang MiniServer runtime (downloaded)
+resources/assets Vite-built front end (Alpine components, SCSS)
+tests/specs/     TestBox specs
+```
+
+Long operations run on background threads via a `JobManager`; the front end
+polls `/api/jobStatus` for live progress.

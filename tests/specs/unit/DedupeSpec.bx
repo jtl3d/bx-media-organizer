@@ -1,0 +1,68 @@
+/**
+ * Unit tests for the dedupe core: size-collision matching (DedupeMatcher)
+ * and the SQLite cache hit/miss decision (PcIndexer.isUnchanged).
+ */
+class extends="coldbox.system.testing.BaseTestCase" appMapping="/app" {
+
+	function beforeAll(){
+		super.beforeAll();
+		variables.matcher = getInstance( "DedupeMatcher" );
+		variables.indexer = getInstance( "PcIndexer" );
+		variables.sizeIndex = {
+			"5"   : [ { "path" : "C:/pc/a.jpg", "sha1" : "aaa" },
+			          { "path" : "C:/pc/b.jpg", "sha1" : "bbb" } ],
+			"100" : [ { "path" : "C:/pc/c.jpg", "sha1" : "ccc" } ]
+		};
+	}
+
+	function afterAll(){
+		super.afterAll();
+	}
+
+	function run(){
+
+		describe( "DedupeMatcher size-collision matching", () => {
+
+			it( "detects a size collision", () => {
+				expect( matcher.hasSizeCollision( sizeIndex, 5 ) ).toBeTrue();
+			} );
+
+			it( "reports no collision for an unmatched size", () => {
+				expect( matcher.hasSizeCollision( sizeIndex, 999 ) ).toBeFalse();
+			} );
+
+			it( "returns every PC candidate of a colliding size", () => {
+				expect( matcher.candidatesFor( sizeIndex, 5 ).len() ).toBe( 2 );
+				expect( matcher.candidatesFor( sizeIndex, 999 ).len() ).toBe( 0 );
+			} );
+
+			it( "confirms a duplicate when the SHA1 matches a candidate", () => {
+				expect( matcher.sha1Matches( sizeIndex[ "5" ], "bbb" ) ).toBeTrue();
+			} );
+
+			it( "rejects a same-size, different-content file", () => {
+				expect( matcher.sha1Matches( sizeIndex[ "5" ], "zzz" ) ).toBeFalse();
+			} );
+		} );
+
+		describe( "PcIndexer SQLite cache hit/miss logic", () => {
+
+			it( "is a cache hit when size and mtime are unchanged", () => {
+				expect( indexer.isUnchanged( { "size" : 1000, "mtime" : 50000 }, 1000, 50000 ) ).toBeTrue();
+			} );
+
+			it( "tolerates sub-second mtime drift", () => {
+				expect( indexer.isUnchanged( { "size" : 1000, "mtime" : 50000 }, 1000, 50500 ) ).toBeTrue();
+			} );
+
+			it( "is a cache miss when the size changed", () => {
+				expect( indexer.isUnchanged( { "size" : 1000, "mtime" : 50000 }, 2000, 50000 ) ).toBeFalse();
+			} );
+
+			it( "is a cache miss when the mtime moved by a second or more", () => {
+				expect( indexer.isUnchanged( { "size" : 1000, "mtime" : 50000 }, 1000, 60000 ) ).toBeFalse();
+			} );
+		} );
+	}
+
+}

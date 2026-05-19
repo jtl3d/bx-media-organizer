@@ -17,6 +17,7 @@ class extends="coldbox.system.EventHandler" {
 	property name="phoneDeleter"    inject="PhoneDeleter";
 	property name="transferrer"     inject="Transferrer";
 	property name="library"         inject="Library";
+	property name="activityLog"     inject="ActivityLog";
 
 	/**
 	 * Health / diagnostics endpoint. Confirms the BoxLang app, the data
@@ -159,6 +160,11 @@ class extends="coldbox.system.EventHandler" {
 	/** Recent phone-to-PC transfer history. */
 	function transferHistory( event, rc, prc ){
 		return library.transferHistory();
+	}
+
+	/** Recent activity-log entries (scans, deletes, transfers), newest first. */
+	function activity( event, rc, prc ){
+		return activityLog.recent();
 	}
 
 	/** POST — add phone files to the ignore list. Body: { "paths": [ … ] } */

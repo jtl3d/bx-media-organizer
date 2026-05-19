@@ -1,9 +1,33 @@
-<bx:output>
-<div class="container-lg py-4">
-	<h1 class="h3 mb-1">Activity Log</h1>
-	<p class="text-muted">Recent scans, deletes, and transfers.</p>
-	<div class="alert alert-secondary mt-3">
-		This view is built in <strong>Phase 5</strong>.
+<div class="container-lg py-4" x-data="activity">
+
+	<div class="d-flex justify-content-between align-items-center mb-1">
+		<h1 class="h3 mb-0">Activity Log</h1>
+		<button class="btn btn-outline-secondary btn-sm" type="button" @click="load()">Refresh</button>
 	</div>
+	<p class="text-muted">Recent scans, deletes, and transfers. Persisted to a rolling log file.</p>
+
+	<div class="alert alert-danger" x-show="error" x-text="error" x-cloak></div>
+	<div x-show="loading" class="text-muted py-5 text-center" x-cloak>Loading…</div>
+
+	<div x-show="!loading" x-cloak>
+		<div x-show="entries.length === 0" class="alert alert-secondary">
+			No activity yet. Run a scan from the Dashboard.
+		</div>
+
+		<div class="list-group" x-show="entries.length > 0">
+			<template x-for="(e, i) in entries" :key="i">
+				<div class="list-group-item">
+					<div class="d-flex justify-content-between align-items-start">
+						<div>
+							<span class="fw-semibold" x-text="e.label"></span>
+							<span class="badge ms-2" :class="badgeClass(e.status)" x-text="e.status"></span>
+						</div>
+						<small class="text-muted text-nowrap ms-3" x-text="fmtDate(e.time)"></small>
+					</div>
+					<div class="small text-muted mt-1" x-text="e.message"></div>
+				</div>
+			</template>
+		</div>
+	</div>
+
 </div>
-</bx:output>
