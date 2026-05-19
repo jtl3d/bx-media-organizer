@@ -178,13 +178,18 @@ class {
 
 	/** True if a job of the given type is currently running. */
 	boolean function isTypeRunning( required string type ){
+		return len( runningJobId( arguments.type ) ) > 0;
+	}
+
+	/** The id of a currently-running job of the given type, or "" if none. */
+	string function runningJobId( required string type ){
 		for ( var jobId in application.bxmoJobs ){
 			var job = application.bxmoJobs[ jobId ];
 			if ( job.type == arguments.type && job.status == "running" ){
-				return true;
+				return jobId;
 			}
 		}
-		return false;
+		return "";
 	}
 
 	/**

@@ -1,0 +1,39 @@
+/**
+ * MediaExtensions
+ * ---------------
+ * The single source of truth for which file extensions count as photos/videos.
+ * Ported from the EXTS set in phone_pc_dedupe.py. Used by both the PC indexer
+ * and the phone walker.
+ *
+ * @singleton
+ */
+class {
+
+	function init(){
+		// Stored without the leading dot, lower-cased, as a struct for O(1) lookup.
+		variables.exts = {};
+		var list = [
+			"jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp",
+			"dng", "raw", "cr2", "nef", "arw",
+			"mp4", "mov", "3gp", "mkv", "avi", "m4v"
+		];
+		for ( var e in list ){
+			variables.exts[ e ] = true;
+		}
+		return this;
+	}
+
+	/** True if the given file name / path is a recognised photo or video. */
+	boolean function isMedia( required string fileName ){
+		if ( !find( ".", arguments.fileName ) ){
+			return false;
+		}
+		return variables.exts.keyExists( lCase( listLast( arguments.fileName, "." ) ) );
+	}
+
+	/** The recognised extensions (without dots). */
+	array function list(){
+		return variables.exts.keyArray();
+	}
+
+}

@@ -1,0 +1,44 @@
+/**
+ * Hasher
+ * ------
+ * Streaming SHA-1 of file content. Streams in 1 MB chunks via a Java
+ * MessageDigest so multi-gigabyte videos never get loaded into memory.
+ *
+ * @singleton
+ */
+class {
+
+	/** 1 MB read buffer — matches the Python prototype's CHUNK size. */
+	variables.CHUNK = 1048576;
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * SHA-1 hex digest of a local file's content.
+	 *
+	 * @path absolute path to the file
+	 * @return lower-case 40-char hex digest
+	 */
+	string function sha1OfFile( required string path ){
+		var digest = createObject( "java", "java.security.MessageDigest" ).getInstance( "SHA-1" );
+		var stream = createObject( "java", "java.io.FileInputStream" ).init( arguments.path );
+		var byteType = createObject( "java", "java.lang.Byte" ).TYPE;
+		var buffer   = createObject( "java", "java.lang.reflect.Array" )
+			.newInstance( byteType, javacast( "int", variables.CHUNK ) );
+
+		try {
+			var read = stream.read( buffer );
+			while ( read != -1 ){
+				digest.update( buffer, javacast( "int", 0 ), javacast( "int", read ) );
+				read = stream.read( buffer );
+			}
+		} finally {
+			stream.close();
+		}
+
+		return lCase( binaryEncode( digest.digest(), "hex" ) );
+	}
+
+}

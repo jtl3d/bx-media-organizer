@@ -47,8 +47,13 @@
 		<div class="col-md-6">
 			<div class="card h-100"><div class="card-body d-flex flex-column">
 				<h5 class="card-title">Rescan PC</h5>
-				<p class="card-text text-muted">Index your PC photo/video folders and compute SHA1 hashes.</p>
-				<button class="btn btn-primary mt-auto" type="button" disabled>Rescan PC — Phase 2</button>
+				<p class="card-text text-muted">Index your PC photo/video folders and compute SHA1 hashes.
+					Unchanged files are skipped, so re-runs are fast.</p>
+				<button class="btn btn-primary mt-auto" type="button"
+					@click="rescanPc()" :disabled="jobRunning">
+					<span x-show="!jobRunning">Rescan PC</span>
+					<span x-show="jobRunning" x-cloak>Scan in progress…</span>
+				</button>
 			</div></div>
 		</div>
 		<div class="col-md-6">
@@ -60,56 +65,57 @@
 		</div>
 	</div>
 
-	<!-- Background-job pipeline demo (Phase 1 proof; replaced by the real scans) -->
-	<div class="card">
-		<div class="card-header d-flex justify-content-between align-items-center">
-			<span class="fw-semibold">Background job pipeline</span>
-			<span class="badge text-bg-secondary">Phase 1 demo</span>
-		</div>
-		<div class="card-body">
-			<p class="text-muted">
-				Runs a trivial job on a background thread and streams live progress here —
-				proving the worker + polling pipeline the real scans build on.
-			</p>
+	<div class="alert alert-warning" x-show="actionError" x-text="actionError" x-cloak></div>
 
-			<div class="d-flex gap-2 mb-3">
-				<button class="btn btn-success" type="button" @click="runDemoJob()" :disabled="jobRunning">
-					<span x-show="!jobRunning">Run demo job</span>
-					<span x-show="jobRunning" x-cloak>Running…</span>
-				</button>
-				<button class="btn btn-outline-danger" type="button" @click="cancelJob()"
-					x-show="jobRunning" x-cloak>Cancel</button>
+	<!-- Live job progress -->
+	<template x-if="job &amp;&amp; job.found">
+		<div class="card">
+			<div class="card-header d-flex justify-content-between align-items-center">
+				<span class="fw-semibold" x-text="job.label"></span>
+				<span class="badge"
+					:class="{
+						'text-bg-primary': job.status==='running',
+						'text-bg-success': job.status==='completed',
+						'text-bg-danger': job.status==='failed',
+						'text-bg-secondary': job.status==='cancelled'
+					}"
+					x-text="job.status"></span>
 			</div>
-
-			<template x-if="job &amp;&amp; job.found">
-				<div>
-					<div class="d-flex justify-content-between small mb-1">
-						<span x-text="job.progress.message"></span>
-						<span>
-							<span class="badge"
-								:class="{
-									'text-bg-primary': job.status==='running',
-									'text-bg-success': job.status==='completed',
-									'text-bg-danger': job.status==='failed',
-									'text-bg-secondary': job.status==='cancelled'
-								}"
-								x-text="job.status"></span>
-						</span>
-					</div>
-					<div class="progress mb-3" style="height: 1.25rem;">
-						<div class="progress-bar" role="progressbar"
-							:class="{ 'progress-bar-striped progress-bar-animated': job.status==='running' }"
-							:style="'width:' + jobPercent + '%'"
-							x-text="jobPercent + '%'"></div>
-					</div>
-					<div class="job-log">
-						<template x-for="(line, i) in job.log" :key="i">
-							<div x-text="line"></div>
-						</template>
-					</div>
+			<div class="card-body">
+				<div class="d-flex justify-content-between small mb-1">
+					<span x-text="job.progress.message"></span>
+					<span x-text="jobPercent + '%'"></span>
 				</div>
-			</template>
+				<div class="progress mb-3" style="height: 1.25rem;">
+					<div class="progress-bar" role="progressbar"
+						:class="{ 'progress-bar-striped progress-bar-animated': job.status==='running' }"
+						:style="'width:' + jobPercent + '%'"></div>
+				</div>
+
+				<!-- Scan counters -->
+				<template x-if="jobExtra">
+					<div class="d-flex flex-wrap gap-3 small text-muted mb-3">
+						<span>Hashed: <strong class="text-body" x-text="jobExtra.hashed"></strong></span>
+						<span>Cached: <strong class="text-body" x-text="jobExtra.unchanged"></strong></span>
+						<span>Added: <strong class="text-body" x-text="jobExtra.added"></strong></span>
+						<span>Updated: <strong class="text-body" x-text="jobExtra.updated"></strong></span>
+						<span>Removed: <strong class="text-body" x-text="jobExtra.removed"></strong></span>
+						<span>Errors: <strong class="text-body" x-text="jobExtra.errors"></strong></span>
+					</div>
+				</template>
+
+				<div class="d-flex gap-2 mb-3">
+					<button class="btn btn-outline-danger btn-sm" type="button"
+						@click="cancelJob()" x-show="jobRunning" x-cloak>Cancel scan</button>
+				</div>
+
+				<div class="job-log">
+					<template x-for="(line, i) in job.log" :key="i">
+						<div x-text="line"></div>
+					</template>
+				</div>
+			</div>
 		</div>
-	</div>
+	</template>
 
 </div>

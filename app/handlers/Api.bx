@@ -12,6 +12,7 @@ class extends="coldbox.system.EventHandler" {
 	property name="appContext"      inject="AppContext";
 	property name="settingsService" inject="SettingsService";
 	property name="jobManager"      inject="JobManager";
+	property name="pcIndexer"       inject="PcIndexer";
 
 	/**
 	 * Health / diagnostics endpoint. Confirms the BoxLang app, the data
@@ -90,6 +91,20 @@ class extends="coldbox.system.EventHandler" {
 	function cancelJob( event, rc, prc ){
 		jobManager.requestCancel( rc.id ?: "" );
 		return { "ok" : true };
+	}
+
+	/**
+	 * POST — start a PC rescan (SHA1-index the configured PC folders).
+	 * If one is already running, returns that job's id instead of starting another.
+	 */
+	function rescanPc( event, rc, prc ){
+		var running = jobManager.runningJobId( "pcScan" );
+		if ( len( running ) ){
+			return { "ok" : false, "error" : "A PC scan is already running.", "jobId" : running };
+		}
+		var indexer = pcIndexer;
+		var jobId = jobManager.run( "pcScan", "Rescan PC", ( jobId ) => indexer.run( jobId ) );
+		return { "ok" : true, "jobId" : jobId };
 	}
 
 	/**

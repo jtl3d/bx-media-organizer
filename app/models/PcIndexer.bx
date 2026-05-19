@@ -1,0 +1,154 @@
+/**
+ * PcIndexer
+ * ---------
+ * SHA1-indexes the configured PC photo/video folders into the `pc_files`
+ * table. Ported from index_pc() in phone_pc_dedupe.py:
+ *
+ *   - recursive walk of every configured PC root
+ *   - media-extension filter
+ *   - incremental: a file whose size + mtime are unchanged is NOT re-hashed
+ *   - new / changed files are streaming-SHA1-hashed and upserted
+ *   - files that have vanished from disk are pruned (only on a full run)
+ *
+ * Runs inside a JobManager background thread; reports live progress and
+ * honours cooperative cancellation. Each upsert is committed as it happens,
+ * so a cancelled scan leaves a consistent, partially-updated index.
+ *
+ * @singleton
+ */
+class {
+
+	property name="database"        inject="Database";
+	property name="settingsService" inject="SettingsService";
+	property name="jobManager"      inject="JobManager";
+	property name="mediaExtensions" inject="MediaExtensions";
+	property name="hasher"          inject="Hasher";
+
+	function init(){
+		return this;
+	}
+
+	/**
+	 * Index every configured PC root. Invoked as a JobManager work closure.
+	 *
+	 * @jobId the owning job's id
+	 */
+	void function run( required string jobId ){
+		var jm     = variables.jobManager;
+		var config = settingsService.load();
+		var roots  = config.pcRoots ?: [];
+
+		if ( !roots.len() ){
+			jm.appendLog( arguments.jobId, "No PC folders are configured. Add some on the Settings page." );
+			jm.progress( arguments.jobId, { "message" : "Nothing to scan — no PC folders configured." } );
+			return;
+		}
+
+		// --- 1. Enumerate every media file under every root ----------------
+		jm.appendLog( arguments.jobId, "Indexing #roots.len()# PC folder(s)…" );
+		var files = [];
+		for ( var root in roots ){
+			if ( jm.isCancelled( arguments.jobId ) ){
+				break;
+			}
+			if ( !directoryExists( root ) ){
+				jm.appendLog( arguments.jobId, "WARNING: #root# does not exist — skipping." );
+				continue;
+			}
+			jm.appendLog( arguments.jobId, "Scanning #root#" );
+			var listing = directoryList( path = root, recurse = true, listInfo = "query", type = "file" );
+			for ( var row in listing ){
+				if ( mediaExtensions.isMedia( row.name ) ){
+					files.append( { "dir" : row.directory, "name" : row.name, "root" : root } );
+				}
+			}
+		}
+
+		var total = files.len();
+		jm.appendLog( arguments.jobId, "Found #total# media file(s)." );
+		jm.progress( arguments.jobId, { "current" : 0, "total" : total, "message" : "Found #total# media files" } );
+
+		// --- 2. Load the existing index for the incremental comparison -----
+		var existing = {};
+		var cacheRows = database.run( "SELECT path, size, mtime FROM pc_files" );
+		for ( var r in cacheRows ){
+			existing[ r.path ] = { "size" : r.size, "mtime" : r.mtime };
+		}
+
+		// --- 3. Walk the file list, hashing only what changed --------------
+		var counts  = { "hashed" : 0, "unchanged" : 0, "added" : 0, "updated" : 0, "removed" : 0, "errors" : 0 };
+		var seen    = {};
+		var started = getTickCount();
+
+		for ( var i = 1; i <= total; i++ ){
+			if ( jm.isCancelled( arguments.jobId ) ){
+				jm.appendLog( arguments.jobId, "Cancelled after #i - 1# of #total# files — index left consistent." );
+				break;
+			}
+
+			var f       = files[ i ];
+			var fileObj = createObject( "java", "java.io.File" ).init( f.dir, f.name );
+			var path    = fileObj.getAbsolutePath();
+			seen[ path ] = true;
+
+			var size  = fileObj.length();
+			var mtime = fileObj.lastModified();
+			var cached = existing.keyExists( path ) ? existing[ path ] : nullValue();
+
+			if ( !isNull( cached ) && cached.size == size && abs( cached.mtime - mtime ) < 1000 ){
+				counts.unchanged++;
+			} else {
+				try {
+					var sha1 = hasher.sha1OfFile( path );
+					database.run(
+						"INSERT OR REPLACE INTO pc_files ( path, size, mtime, sha1, root, indexed_at )
+						 VALUES ( ?, ?, ?, ?, ?, ? )",
+						[ path, size, mtime, sha1, f.root, database.nowIso() ]
+					);
+					counts.hashed++;
+					if ( isNull( cached ) ) { counts.added++; } else { counts.updated++; }
+				} catch ( any e ){
+					counts.errors++;
+					jm.appendLog( arguments.jobId, "ERROR hashing #path#: #e.message#" );
+				}
+			}
+
+			if ( i % 25 == 0 || i == total ){
+				jm.progress( arguments.jobId, {
+					"current" : i,
+					"total"   : total,
+					"message" : "#i# / #total# files",
+					"extra"   : duplicate( counts )
+				} );
+			}
+			if ( i % 250 == 0 ){
+				jm.appendLog( arguments.jobId,
+					"…#i#/#total# — #counts.hashed# hashed, #counts.unchanged# cached" );
+			}
+		}
+
+		// --- 4. Prune vanished files (only on a complete run) --------------
+		if ( !jm.isCancelled( arguments.jobId ) ){
+			for ( var oldPath in existing ){
+				if ( !seen.keyExists( oldPath ) ){
+					database.run( "DELETE FROM pc_files WHERE path = ?", [ oldPath ] );
+					counts.removed++;
+				}
+			}
+		}
+
+		// --- 5. Finalise ---------------------------------------------------
+		database.setMeta( "lastPcScan", database.nowIso() );
+		var elapsed = ( getTickCount() - started ) / 1000;
+		var summary = "added=#counts.added# updated=#counts.updated# unchanged=#counts.unchanged# "
+			& "removed=#counts.removed# errors=#counts.errors#";
+		jm.appendLog( arguments.jobId, "Done in #numberFormat( elapsed, "0.0" )#s — " & summary );
+		jm.progress( arguments.jobId, {
+			"current" : total,
+			"total"   : total,
+			"message" : "Indexed #counts.hashed# file(s), #counts.unchanged# cached, #counts.removed# removed",
+			"extra"   : duplicate( counts )
+		} );
+	}
+
+}
