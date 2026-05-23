@@ -414,8 +414,9 @@ function createWindow () {
         }
     } );
 
-	// Open dev tools automatically when enabled.
-	if ( enableDevTools ) {
+	// DevTools stay available in development (F12 / Ctrl+Shift+I), but only
+	// auto-open when explicitly requested via BOXLANG_DEVTOOLS.
+	if ( parseBoolean( process.env.BOXLANG_DEVTOOLS ) === true ) {
 		mainWindow.webContents.openDevTools();
 	}
 

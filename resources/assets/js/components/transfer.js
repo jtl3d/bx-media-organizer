@@ -4,13 +4,12 @@
  * that files each download into <dest>/YYYY/MM/ by capture date.
  */
 import { getJSON, postJSON } from '../lib/api.js';
+import { compose } from '../lib/compose.js';
 import { fileTableMixin } from './fileTable.js';
 import { jobRunnerMixin } from './jobRunner.js';
 
 export default function transfer () {
-	return {
-		...fileTableMixin(),
-		...jobRunnerMixin(),
+	return compose( fileTableMixin(), jobRunnerMixin(), {
 
 		async init () {
 			await this.load();
@@ -57,5 +56,5 @@ export default function transfer () {
 				this.error = err.message;
 			}
 		}
-	};
+	} );
 }

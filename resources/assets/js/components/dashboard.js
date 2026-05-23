@@ -3,11 +3,11 @@
  * Shows at-a-glance stats and drives the Rescan PC / Rescan Phone jobs.
  */
 import { getJSON, postJSON } from '../lib/api.js';
+import { compose } from '../lib/compose.js';
 import { jobRunnerMixin } from './jobRunner.js';
 
 export default function dashboard () {
-	return {
-		...jobRunnerMixin(),
+	return compose( jobRunnerMixin(), {
 
 		stats: null,
 		statsError: '',
@@ -96,5 +96,5 @@ export default function dashboard () {
 		fmtDate ( value ) {
 			return value ? value.replace( 'T', ' ' ) : '—';
 		}
-	};
+	} );
 }

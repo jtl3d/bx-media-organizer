@@ -4,13 +4,12 @@
  * job, confirmation modal) and "keep on phone" (ignore list) actions.
  */
 import { getJSON, postJSON } from '../lib/api.js';
+import { compose } from '../lib/compose.js';
 import { fileTableMixin } from './fileTable.js';
 import { jobRunnerMixin } from './jobRunner.js';
 
 export default function duplicates () {
-	return {
-		...fileTableMixin(),
-		...jobRunnerMixin(),
+	return compose( fileTableMixin(), jobRunnerMixin(), {
 
 		showConfirm: false,
 
@@ -81,5 +80,5 @@ export default function duplicates () {
 				this.error = err.message;
 			}
 		}
-	};
+	} );
 }
